@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import type { Lot, Partner, ProductDetail } from '../lib/apiTypes'
-import { formatDateTime, messageFrom } from './format'
+import { formatDateTime, formatIsoDate, managuaDate, messageFrom } from './format'
 import { listLots, listPartners, lotWithPartner, updateLot } from './investmentApi'
 import { Dialog, Notice } from './ui'
 
@@ -18,6 +18,7 @@ export function ProductPartnerDialog({ product, onClose, onDone }: {
   const [partners, setPartners] = useState<Partner[]>([])
   const [partnerId, setPartnerId] = useState('')
   const [scope, setScope] = useState<'unassigned' | 'all'>('unassigned')
+  const [entryDate, setEntryDate] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -31,7 +32,7 @@ export function ProductPartnerDialog({ product, onClose, onDone }: {
         const own = page.items.filter((lot) => lot.productId === product.id)
         setLots(own)
         setPartners(activePartners)
-        if (!own.some((lot) => !lot.partnerId)) setScope('all')
+        setScope(own.some((lot) => !lot.partnerId) ? 'unassigned' : 'all')
       })
       .catch((caught: unknown) => {
         if (!controller.signal.aborted) setError(messageFrom(caught))
@@ -39,8 +40,17 @@ export function ProductPartnerDialog({ product, onClose, onDone }: {
     return () => controller.abort()
   }, [product.id, product.name])
 
-  const unassigned = lots?.filter((lot) => !lot.partnerId) ?? []
-  const targets = scope === 'unassigned' ? unassigned : lots ?? []
+  const dateCounts = new Map<string, number>()
+  for (const lot of lots ?? []) {
+    if (lot.partnerId) continue
+    const date = managuaDate(lot.enteredAtUtc)
+    dateCounts.set(date, (dateCounts.get(date) ?? 0) + 1)
+  }
+  const entryDates = [...dateCounts.entries()].sort(([left], [right]) => right.localeCompare(left))
+  const datedLots = entryDate ? lots?.filter((lot) => managuaDate(lot.enteredAtUtc) === entryDate) ?? [] : lots ?? []
+  const unassigned = datedLots.filter((lot) => !lot.partnerId)
+  const targets = scope === 'unassigned' ? unassigned : datedLots
+  const shownLots = scope === 'unassigned' ? unassigned : datedLots
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -94,6 +104,18 @@ export function ProductPartnerDialog({ product, onClose, onDone }: {
               </select>
             </label>
             {partners.length === 0 && <Notice tone="warn">No hay socios activos. Crealos en Inversión → Socios.</Notice>}
+            {entryDates.length > 0 && (
+              <label className="adm-field product-partner-date">
+                <span>Fecha de ingreso sin socio</span>
+                <select value={entryDate} onChange={(event) => setEntryDate(event.target.value)}>
+                  <option value="">Todas las fechas con entradas sin socio</option>
+                  {entryDates.map(([date, count]) => (
+                    <option key={date} value={date}>{formatIsoDate(date)} ({count} entrada{count === 1 ? '' : 's'})</option>
+                  ))}
+                </select>
+                <small>Solo aparecen fechas que todavía tienen mercadería sin socio asignado.</small>
+              </label>
+            )}
             <fieldset className="adm-scan-modes">
               <legend>¿A qué entradas?</legend>
               <label>
@@ -102,7 +124,7 @@ export function ProductPartnerDialog({ product, onClose, onDone }: {
               </label>
               <label>
                 <input type="radio" name="partner-scope" checked={scope === 'all'} onChange={() => setScope('all')} />
-                {' '}Todas, también cambiar las que ya tienen ({lots.length})
+                {' '}Todas, también cambiar las que ya tienen ({datedLots.length})
               </label>
             </fieldset>
             <div className="table-scroll">
@@ -111,8 +133,11 @@ export function ProductPartnerDialog({ product, onClose, onDone }: {
                   <tr><th>Talla</th><th>Color</th><th>Entró</th><th className="numeric">Entraron</th><th className="numeric">Quedan</th><th>Socio actual</th></tr>
                 </thead>
                 <tbody>
-                  {lots.map((lot) => (
-                    <tr key={lot.id} className={targets.includes(lot) ? undefined : 'muted'}>
+                  {shownLots.length === 0 && (
+                    <tr><td colSpan={6} className="adm-empty">No hay entradas para esta fecha y alcance.</td></tr>
+                  )}
+                  {shownLots.map((lot) => (
+                    <tr key={lot.id}>
                       <td>{lot.sizeName}</td>
                       <td>{lot.colorName}</td>
                       <td>{formatDateTime(lot.enteredAtUtc)}</td>

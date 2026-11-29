@@ -12,6 +12,11 @@ export function managuaToday(now: Date = new Date()): string {
   return isoDateFormat.format(now)
 }
 
+/** Fecha de un instante en Managua como YYYY-MM-DD. */
+export function managuaDate(iso: string): string {
+  return isoDateFormat.format(new Date(iso))
+}
+
 /** Suma días a una fecha YYYY-MM-DD (sin zonas horarias de por medio). */
 export function addDays(isoDate: string, days: number): string {
   const [year, month, day] = isoDate.split('-').map(Number)
