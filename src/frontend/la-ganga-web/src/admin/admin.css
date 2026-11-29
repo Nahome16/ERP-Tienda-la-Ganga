@@ -424,6 +424,7 @@
 .adm-scan-modes { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 6px; padding: 0; border: 0; font-size: .85rem; font-weight: 600; }
 .adm-scan-modes legend { width: 100%; margin-bottom: 4px; padding: 0; color: var(--muted, #6d6860); font-size: .76rem; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
 .adm-scan-modes label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.product-partner-date { max-width: 520px; }
 .adm-color-codes { display: grid; gap: 8px; margin: 6px 0 4px; padding: 12px; border: 1px solid var(--line, #e4dccd); border-radius: 12px; background: var(--paper, #fff); }
 .adm-color-code { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr); align-items: center; gap: 10px; font-size: .88rem; font-weight: 650; }
 .adm-color-code > span { display: inline-flex; align-items: center; gap: 6px; }
