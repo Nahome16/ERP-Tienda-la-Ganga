@@ -85,7 +85,7 @@ export function SaleDialog({ sale, user, onClose, onChanged }: {
               <span>Motivo de la anulación (obligatorio, mínimo 5 caracteres)</span>
               <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} data-autofocus />
             </label>
-            <p className="adm-help" style={{ margin: 0 }}>Se devuelve el stock y la venta deja de contar en la caja. No se puede deshacer.</p>
+            <p className="adm-help" style={{ margin: 0 }}>Se devuelve el stock y la venta queda anulada. Si el turno ya cerró, el arqueo histórico se conserva. No se puede deshacer.</p>
             {error && <Notice tone="error">{error}</Notice>}
             <div className="adm-actions">
               <button type="button" className="adm-danger-button" disabled={saving} onClick={() => { void confirmVoid() }}>{saving ? 'Anulando…' : 'Sí, anular esta venta'}</button>

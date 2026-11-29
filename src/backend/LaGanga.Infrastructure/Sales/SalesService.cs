@@ -562,12 +562,12 @@ public sealed class SalesService : ISalesService
             return Result.Fail<SaleDto>(ServiceErrorKind.Conflict, "session_not_found", "La caja de esta venta ya no existe.");
         }
 
-        if (!cashSession.IsOpen)
+        if (!cashSession.IsOpen && !actor.Has(PermissionNames.SaleVoid))
         {
             return Result.Fail<SaleDto>(
                 ServiceErrorKind.Conflict,
                 "cash_session_closed",
-                "La caja de esta venta ya fue cerrada. Registrá una devolución o ajuste en el turno actual; el cierre histórico no puede modificarse.");
+                "La caja de esta venta ya fue cerrada. Solo un administrador puede anularla después del cierre.");
         }
 
         var now = timeProvider.GetUtcNow();

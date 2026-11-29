@@ -217,7 +217,7 @@ public sealed class CashService(
         return new CashConsolidatedDto(
             businessDate,
             summaries,
-            ComputeTotals(sales),
+            ComputeTotals(sales, sale => WasVoidedAfterClose(sale, sessionById[sale.CashSessionId])),
             summaries.Sum(summary => summary.ExpectedCashNio),
             summaries.Sum(summary => summary.ExpectedCashUsd),
             open > 0 ? null : summaries.Sum(summary => summary.Session.CountedCashNio ?? 0),
@@ -244,10 +244,11 @@ public sealed class CashService(
         return summaries.Sum(summary => selector(summary)!.Value);
     }
 
-    internal static CashTotalsDto ComputeTotals(IReadOnlyCollection<Sale> sales)
+    internal static CashTotalsDto ComputeTotals(IReadOnlyCollection<Sale> sales, Func<Sale, bool>? treatAsConfirmed = null)
     {
-        var confirmed = sales.Where(sale => sale.Status == SaleStatus.Confirmed).ToArray();
-        var voided = sales.Where(sale => sale.Status == SaleStatus.Voided).ToArray();
+        bool IsConfirmed(Sale sale) => sale.Status == SaleStatus.Confirmed || (treatAsConfirmed?.Invoke(sale) ?? false);
+        var confirmed = sales.Where(IsConfirmed).ToArray();
+        var voided = sales.Where(sale => sale.Status == SaleStatus.Voided && !IsConfirmed(sale)).ToArray();
         var payments = confirmed.SelectMany(sale => sale.Payments).ToArray();
 
         var cashNio = payments.Where(p => p is { Method: PaymentMethod.Cash, Currency: Currency.NIO }).Sum(p => p.Amount);
@@ -313,7 +314,9 @@ public sealed class CashService(
         {
             // Un cierre es una fotografía inmutable. Una venta offline recibida
             // después del cierre queda para revisión, pero no reescribe el arqueo.
-            var totals = ComputeTotals(bySession[session.Id].Where(sale => IncludedAtClose(sale, session)).ToArray());
+            var totals = ComputeTotals(
+                bySession[session.Id].Where(sale => IncludedAtClose(sale, session)).ToArray(),
+                sale => WasVoidedAfterClose(sale, session));
             var expectedNio = session.OpeningFloatNio + totals.CashNioTendered - totals.ChangeGivenNio;
             var expectedUsd = session.OpeningFloatUsd + totals.CashUsdTendered;
             return new CashSummaryDto(
@@ -340,6 +343,10 @@ public sealed class CashService(
 
     private static bool IncludedAtClose(Sale sale, CashSession session) =>
         session.ClosedAtUtc is null || sale.ReceivedAtUtc <= session.ClosedAtUtc.Value;
+
+    /// <summary>Una anulación posterior al cierre no reescribe el arqueo histórico ya emitido.</summary>
+    private static bool WasVoidedAfterClose(Sale sale, CashSession session) =>
+        session.ClosedAtUtc is { } closedAt && sale.VoidedAtUtc is { } voidedAt && voidedAt > closedAt;
 
     private async Task<IReadOnlyList<CashSessionDto>> MapSessionsAsync(
         IReadOnlyList<CashSession> sessions,

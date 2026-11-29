@@ -79,14 +79,23 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
         Assert.Equal(-6m, closed.GetProperty("differenceCashNio").GetDecimal());
         Assert.Equal(0m, closed.GetProperty("differenceCashUsd").GetDecimal());
 
-        // Un cierre emitido es histórico: una anulación posterior no puede reescribirlo.
+        // El vendedor no puede anular después del cierre; el administrador sí puede hacerlo.
+        var sellerVoidAfterClose = await PostRawAsync(
+            seller.Client,
+            seller.Csrf,
+            $"/api/v1/sales/{s1.GetProperty("id").GetGuid()}/void",
+            new { reason = "Solicitud posterior al cierre" });
+        Assert.Equal(HttpStatusCode.Forbidden, sellerVoidAfterClose.StatusCode);
+
         var voidAfterClose = await PostRawAsync(
             fixture.Admin,
             fixture.AdminCsrf,
             $"/api/v1/sales/{s1.GetProperty("id").GetGuid()}/void",
             new { reason = "Solicitud posterior al cierre" });
-        Assert.Equal(HttpStatusCode.Conflict, voidAfterClose.StatusCode);
-        Assert.Equal("cash_session_closed", await ApiTestHelpers.ReadProblemCodeAsync(voidAfterClose));
+        Assert.Equal(HttpStatusCode.OK, voidAfterClose.StatusCode);
+        Assert.Equal("Voided", (await ReadAsync(voidAfterClose)).GetProperty("status").GetString());
+        var stockAfterClosedVoid = await GetAsync(fixture.Admin, $"/api/v1/products/{product.GetProperty("id").GetGuid()}");
+        Assert.Equal(10, stockAfterClosedVoid.GetProperty("variants")[0].GetProperty("stock").GetInt32());
 
         var lateOnline = await PostSaleRawAsync(seller, session, Guid.NewGuid(), [(variant1, 1, 1000m)], null, null, [Pay("Card", "NIO", 1000m)]);
         Assert.Equal(HttpStatusCode.Conflict, lateOnline.StatusCode);
@@ -97,6 +106,7 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
         Assert.Equal(HttpStatusCode.Created, lateOffline.StatusCode); // ocurrió sin red: se conserva y queda para conciliación
         Assert.True((await ReadAsync(lateOffline)).GetProperty("sale").GetProperty("requiresReview").GetBoolean());
 
+        // El cierre emitido sigue siendo una fotografía histórica, aunque la venta ya esté anulada.
         var immutableClose = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{session}/summary");
         Assert.Equal(2, immutableClose.GetProperty("totals").GetProperty("salesCount").GetInt32());
         Assert.Equal(2800m, immutableClose.GetProperty("totals").GetProperty("netTotalNio").GetDecimal());
