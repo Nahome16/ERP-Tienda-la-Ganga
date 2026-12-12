@@ -16,6 +16,7 @@ const auditActionLabels: Record<string, string> = {
   'discount.approved': 'Descuento autorizado',
   'cash.opened': 'Caja abierta',
   'cash.closed': 'Caja cerrada',
+  'sale.transfer_confirmed': 'Banco de transferencia confirmado',
   'inventory.adjusted': 'Ajuste de inventario',
   'product.created': 'Producto creado',
   'product.updated': 'Producto actualizado',

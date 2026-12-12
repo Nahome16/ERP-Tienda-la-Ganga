@@ -62,6 +62,18 @@ public sealed class SalesService : ISalesService
             return Result.Fail<SaleResultDto>(ServiceErrorKind.Forbidden, "session_not_yours", "Esta venta pertenece a la caja de otra persona.");
         }
 
+        var receivedAtUtc = timeProvider.GetUtcNow();
+        var saleOccurredAtUtc = request.IsOffline ? request.CreatedAtUtc.ToUniversalTime() : receivedAtUtc;
+        var sessionDate = BusinessTime.ToBusinessDate(session.OpenedAtUtc);
+        var saleDate = BusinessTime.ToBusinessDate(saleOccurredAtUtc);
+        if (saleDate != sessionDate)
+        {
+            return Result.Fail<SaleResultDto>(
+                ServiceErrorKind.Conflict,
+                "cash_session_previous_day",
+                $"{session.Register.Name} quedó abierta desde el {sessionDate:dd/MM/yyyy}. Cerrala antes de vender el {saleDate:dd/MM/yyyy}; después abrí una caja nueva para el día de hoy.");
+        }
+
         var settings = await dbContext.Settings.AsNoTracking().SingleAsync(cancellationToken);
         var lines = request.Lines!;
         var variantIds = lines.Select(line => line.VariantId).Distinct().ToArray();
@@ -86,14 +98,13 @@ public sealed class SalesService : ISalesService
         }
 
         var reviewNotes = new List<string>();
-        var receivedAtUtc = timeProvider.GetUtcNow();
         var sale = new Sale(
             Guid.NewGuid(),
             request.ClientSaleId,
             session.Id,
             actor.UserId,
             request.Channel,
-            request.IsOffline ? request.CreatedAtUtc.ToUniversalTime() : receivedAtUtc,
+            saleOccurredAtUtc,
             receivedAtUtc,
             request.IsOffline,
             request.Note,
@@ -521,6 +532,82 @@ public sealed class SalesService : ISalesService
         return Result.Ok((await MapAsync([sale], cancellationToken))[0]);
     }
 
+    public async Task<ServiceResult<SaleDto>> ConfirmTransferAsync(
+        Guid saleId,
+        Guid paymentId,
+        ConfirmTransferRequest request,
+        Actor actor,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        var bank = request.Bank?.Trim() ?? string.Empty;
+        var reference = string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim();
+        if (bank.Length is < 1 or > 100)
+        {
+            return Result.Fail<SaleDto>(
+                ServiceErrorKind.Validation,
+                "validation_failed",
+                "Elegí o escribí el banco de la transferencia (máximo 100 caracteres).",
+                "bank");
+        }
+
+        if (reference is { Length: > 100 })
+        {
+            return Result.Fail<SaleDto>(ServiceErrorKind.Validation, "validation_failed", "La referencia admite hasta 100 caracteres.", "reference");
+        }
+
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        var sale = await LoadForUpdateAsync(saleId, cancellationToken);
+        if (sale is null)
+        {
+            return NotFound();
+        }
+
+        var canManage = sale.CashSession.OpenedByUserId == actor.UserId
+            || actor.Has(PermissionNames.SaleRead)
+            || actor.Has(PermissionNames.CashReportRead);
+        if (!canManage)
+        {
+            canManage = await dbContext.CashSessions.AsNoTracking().AnyAsync(
+                session => session.RegisterId == sale.CashSession.RegisterId && session.OpenedByUserId == actor.UserId,
+                cancellationToken);
+        }
+
+        if (!canManage)
+        {
+            return Result.Fail<SaleDto>(ServiceErrorKind.Forbidden, "forbidden", "No podés confirmar transferencias de otra caja.");
+        }
+
+        if (sale.Status == SaleStatus.Voided)
+        {
+            return Result.Fail<SaleDto>(ServiceErrorKind.Conflict, "sale_voided", "La venta está anulada y su transferencia ya no se puede modificar.");
+        }
+
+        var payment = sale.Payments.SingleOrDefault(candidate => candidate.Id == paymentId);
+        if (payment is null)
+        {
+            return Result.Fail<SaleDto>(ServiceErrorKind.NotFound, "transfer_not_found", "No encontramos esa transferencia en la venta.");
+        }
+
+        if (payment.Method != PaymentMethod.Transfer)
+        {
+            return Result.Fail<SaleDto>(ServiceErrorKind.Conflict, "payment_not_transfer", "Ese pago no es una transferencia.");
+        }
+
+        payment.ConfirmTransfer(bank, reference);
+        audit.Add(
+            actor.UserId,
+            "sale.transfer_confirmed",
+            "Sale",
+            sale.Id.ToString(),
+            $"Banco de transferencia confirmado en {InventoryNumber(sale.Number)}: {bank}.");
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return Result.Ok((await MapAsync([sale], cancellationToken))[0]);
+    }
+
     public async Task<ServiceResult<SaleDto>> VoidAsync(
         Guid id,
         VoidSaleRequest request,
@@ -925,7 +1012,7 @@ public sealed class SalesService : ISalesService
             sale.Lines.Select(line => new SaleLineDto(
                 line.VariantId, line.ProductName, line.SizeName, line.ColorName, line.Barcode, line.Quantity, line.UnitPrice, line.LineTotalNio)).ToArray(),
             sale.Payments.Select(payment => new SalePaymentDto(
-                payment.Method, payment.Currency, payment.Amount, payment.ExchangeRate, payment.AmountNio, payment.Bank, payment.Reference)).ToArray(),
+                payment.Id, payment.Method, payment.Currency, payment.Amount, payment.ExchangeRate, payment.AmountNio, payment.Bank, payment.Reference)).ToArray(),
             sale.CustomerName,
             sale.ShippingDestination is { } destination
                 ? new ShippingDto(sale.ShippingNio, destination, sale.ShippingRecipient, sale.ShippingPhone, sale.ShippingCarrier)

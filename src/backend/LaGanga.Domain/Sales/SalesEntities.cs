@@ -394,6 +394,19 @@ public sealed class SalePayment
     public string? Bank { get; private set; }
 
     public string? Reference { get; private set; }
+
+    /// <summary>Completa o corrige el banco de una transferencia sin alterar su monto.</summary>
+    public void ConfirmTransfer(string bank, string? reference)
+    {
+        if (Method != PaymentMethod.Transfer)
+        {
+            throw new InvalidOperationException("Solo los pagos por transferencia tienen banco.");
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(bank);
+        Bank = bank.Trim();
+        Reference = string.IsNullOrWhiteSpace(reference) ? null : reference.Trim();
+    }
 }
 
 /// <summary>Autorización de un administrador para un descuento sobre el límite del vendedor. Un solo uso.</summary>

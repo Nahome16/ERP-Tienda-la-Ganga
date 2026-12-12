@@ -181,17 +181,19 @@ banco y la tarjeta contra el cierre de lote de la terminal.
 `GET /cash/sessions?from=YYYY-MM-DD&to=YYYY-MM-DD` — `cash.report.read`:
 `CashSummary[]` (por fecha de apertura, hora de Managua).
 
-`GET /cash/consolidated?date=YYYY-MM-DD` — `cash.report.read`. Las ventas se agrupan por su
-propia fecha comercial, no por la de apertura de su caja: una caja abierta el 9 y usada el 10
-aparece en ambos días, pero sus ventas del 10 solo suman en el 10. El arqueo (efectivo esperado,
-contado y diferencias) sigue siendo por turno completo.
+`GET /cash/consolidated?date=YYYY-MM-DD` — `cash.report.read`. Cada apertura pertenece a una
+sola fecha comercial de Managua. Una caja abierta el 9 debe cerrarse antes de vender o abrir
+otra el 10 con el mismo usuario; mientras siga pendiente, solo aparece en el consolidado del 9.
+Otra persona puede abrir otra caja el 10 y sus ventas y cierre permanecen independientes.
+Los cambios de talla conservan la fecha y caja de la venta original: registrar el cambio otro
+día mueve inventario y deja trazabilidad, pero no vuelve a sumar la factura en ventas ni en caja.
 
 
 ```ts
 type CashConsolidated = {
   date: string
-  sessions: CashSummary[]          // turnos que estuvieron abiertos ese día (Managua); cada uno con su turno completo
-  totals: CashTotals               // ventas cuya fecha comercial (createdAtUtc, Managua) es ese día, de esas cajas
+  sessions: CashSummary[]          // turnos abiertos en esa fecha comercial de Managua
+  totals: CashTotals               // ventas de esa fecha y de esos turnos
   expectedCashNio: number
   expectedCashUsd: number
   countedCashNio: number | null    // null si alguna caja sigue abierta
@@ -209,6 +211,10 @@ type CashConsolidated = {
 `POST /pos/sales` — `sale.create`. **Idempotente** por `clientSaleId`:
 reenviar la misma venta devuelve la ya guardada (200, `alreadyProcessed: true`);
 una venta nueva devuelve 201.
+
+Una venta nueva solo se acepta en una sesión abierta en la misma fecha comercial de Managua.
+Si la caja quedó abierta desde el día anterior, responde `409 cash_session_previous_day` y el
+usuario debe cerrarla antes de abrir la caja del día actual.
 
 ```ts
 type SaleChannel = 'Store' | 'WhatsApp' | 'Facebook'
@@ -229,7 +235,7 @@ type SaleRequest = {
     currency: Currency             // USD en cualquier método (con su tasa)
     amount: number                 // en la moneda indicada (lo entregado)
     exchangeRate: number | null    // obligatorio con USD (la tasa usada)
-    bank: string | null            // Transfer
+    bank: string | null            // Transfer; null = pendiente de confirmar
     reference: string | null       // Transfer (opcional)
   }[]
   note: string | null
@@ -265,6 +271,20 @@ Reglas del servidor (no confía en totales del cliente):
    (`cash_session_closed`). Una devolución posterior será un movimiento nuevo en
    el turno vigente, no una reescritura del cierre histórico.
 
+Una transferencia puede registrarse con `bank: null` cuando el cliente todavía no indicó
+desde qué banco transfirió. El recibo deja un espacio para anotarlo y el cierre la agrupa como
+**Pendiente de confirmar**, conservando correctamente su monto.
+
+`PUT /sales/{saleId}/transfers/{paymentId}` — `policy.sale.view` + CSRF:
+
+```ts
+{ bank: string; reference?: string | null }
+```
+
+Completa o corrige únicamente el banco y la referencia de un pago por transferencia. No cambia
+el monto, la moneda ni el total de la venta. Devuelve la `Sale` actualizada; el desglose del
+cierre pasa automáticamente de **Pendiente de confirmar** al banco seleccionado.
+
 ```ts
 type SaleResult = {
   alreadyProcessed: boolean
@@ -299,6 +319,7 @@ type Sale = {
     barcode: string; quantity: number; unitPrice: number; lineTotalNio: number
   }[]
   payments: {
+    id: string
     method: PaymentMethod; currency: Currency; amount: number
     exchangeRate: number | null; amountNio: number
     bank: string | null; reference: string | null

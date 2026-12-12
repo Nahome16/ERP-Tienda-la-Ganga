@@ -5,7 +5,7 @@ import { formatNio, formatUsd, round2 } from '../lib/money'
 import { channelLabel, formatDateTime } from './format'
 import { Modal } from './Modal'
 import { errorMessage, posRequest } from './net'
-import { parseAmount } from './payments'
+import { parseAmount, pendingTransferBankLabel } from './payments'
 import {
   buildCloseRequest, difference, diffText, diffTone, liveRows, parseOptionalAmount, reconciliationRows, reconMethodTitle,
   visibleRows, type ReconCurrency, type ReconMethod, type ReconRow,
@@ -170,6 +170,7 @@ export function CloseCashModal({
 
   const ready = expected !== null && expected.pendingCount === pendingCount
   const exp = ready ? expected.value : null
+  const pendingTransfer = exp?.totals.transfersByBank.find((item) => item.bank === pendingTransferBankLabel) ?? null
 
   const countedNio = useMemo(() => {
     const bills = denominations.reduce((sum, value) => sum + value * Math.floor(parseAmount(counts[value] ?? '')), 0)
@@ -316,6 +317,15 @@ export function CloseCashModal({
           <div className="pv-banner pv-banner-warn" role="alert">
             <TriangleAlert size={18} strokeWidth={1.75} aria-hidden="true" />
             <span>{attentionCount} {attentionCount === 1 ? 'venta fue rechazada' : 'ventas fueron rechazadas'} por el servidor y no entra{attentionCount === 1 ? '' : 'n'} en el cierre. Revisalas en «Ventas de esta caja».</span>
+          </div>
+        )}
+        {pendingTransfer && (
+          <div className="pv-banner pv-banner-warn" role="alert">
+            <TriangleAlert size={18} strokeWidth={1.75} aria-hidden="true" />
+            <span>
+              Hay {formatNio(pendingTransfer.totalNio)} en transferencias pendientes de confirmar. Podés cerrar la caja,
+              pero el desglose por banco quedará pendiente hasta completar esas ventas en «Ventas de esta caja».
+            </span>
           </div>
         )}
 

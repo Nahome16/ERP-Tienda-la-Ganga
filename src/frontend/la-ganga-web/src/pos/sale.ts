@@ -118,6 +118,7 @@ export function buildLocalSale(
       }
     }),
     payments: request.payments.map((payment) => ({
+      id: null,
       method: payment.method,
       currency: payment.currency,
       amount: payment.amount,

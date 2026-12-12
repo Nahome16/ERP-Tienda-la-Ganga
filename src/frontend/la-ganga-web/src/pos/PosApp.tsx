@@ -9,7 +9,7 @@ import { CloseCashModal } from './CloseCashModal'
 import { ExchangeModal } from './ExchangeModal'
 import { countByStatus } from './outbox'
 import { readSoundPreference, saveSoundPreference } from './feedback'
-import { timeAgo } from './format'
+import { businessDate, formatBusinessDate, timeAgo } from './format'
 import { useNow, usePosEngine } from './hooks'
 import { Modal } from './Modal'
 import { errorMessage, posRequest } from './net'
@@ -203,6 +203,7 @@ export function PosApp({ user, canReturnToAdmin, onNavigate, onLogout, offlineSt
   const settings = state.snapshot?.snapshot.settings
   const snapshotAge = state.snapshot ? now - Date.parse(state.snapshot.fetchedAtUtc) : 0
   const staleCatalog = snapshotAge > 12 * 60 * 60 * 1000
+  const previousDaySession = session !== null && businessDate(session.openedAtUtc) !== businessDate(now)
 
   const canExchange = hasPermission(user, 'sale.exchange')
   // Prendas de una venta anulada para volver a cobrar («Anular y cargar al carrito»).
@@ -243,7 +244,7 @@ export function PosApp({ user, canReturnToAdmin, onNavigate, onLogout, offlineSt
         </div>
 
         <nav className="pv-actions" aria-label="Acciones de la caja">
-          {session && canExchange && (
+          {session && canExchange && !previousDaySession && (
             <button
               type="button" className="pv-btn pv-btn-secondary pv-top-btn" onClick={() => { setExchangeNumber(undefined); setPanel('exchange') }}
               aria-label="Cambio de talla" title={connection === 'online' ? 'Cambio de talla con recibo' : 'Cambio de talla (necesita conexión)'}
@@ -336,7 +337,23 @@ export function PosApp({ user, canReturnToAdmin, onNavigate, onLogout, offlineSt
         />
       )}
 
-      {phase.kind === 'ready' && session && (
+      {phase.kind === 'ready' && session && previousDaySession && (
+        <div className="pv-center-screen">
+          <div className="pv-card pv-nodata">
+            <span className="pv-badge-icon pv-badge-warn" aria-hidden="true"><TriangleAlert size={26} strokeWidth={1.75} /></span>
+            <h1>Primero cerrá la caja pendiente</h1>
+            <p>
+              {session.registerName} quedó abierta desde el {formatBusinessDate(session.openedAtUtc)}.
+              Para evitar mezclar ventas de días distintos, cerrala antes de abrir la caja de hoy.
+            </p>
+            <button type="button" className="pv-btn pv-btn-primary" onClick={() => setPanel('close')}>
+              <Lock size={18} strokeWidth={1.75} aria-hidden="true" />Cerrar {session.registerName}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {phase.kind === 'ready' && session && !previousDaySession && (
         <SellScreen
           user={user}
           session={session}
@@ -360,7 +377,8 @@ export function PosApp({ user, canReturnToAdmin, onNavigate, onLogout, offlineSt
           onRetryAll={() => { void engine.retryAll() }}
           onClose={() => setPanel(null)}
           canVoidDirect={hasPermission(user, 'sale.void')}
-          onExchange={canExchange ? (sale) => { setExchangeNumber(sale.number); setPanel('exchange') } : undefined}
+          banks={settings?.banks ?? []}
+          onExchange={canExchange && !previousDaySession ? (sale) => { setExchangeNumber(sale.number); setPanel('exchange') } : undefined}
           onVoided={(sale, reload) => {
             notify(`Venta ${sale.number} anulada.`, 'ok')
             // Las prendas volvieron al inventario: se actualiza la caja y, si se pidió, pasan al carrito.

@@ -204,6 +204,22 @@ public static class MvpEndpoints
             })
             .RequireAuthorization(MvpPolicies.SaleView);
 
+        group.MapPut("/{saleId:guid}/transfers/{paymentId:guid}", async (
+                Guid saleId,
+                Guid paymentId,
+                ConfirmTransferRequest request,
+                ISalesService service,
+                HttpContext http,
+                CancellationToken ct) =>
+            {
+                var actor = http.User.GetActor();
+                return actor is null
+                    ? ApiHelpers.Unauthorized401()
+                    : (await service.ConfirmTransferAsync(saleId, paymentId, request, actor, ct)).ToHttp();
+            })
+            .RequireAuthorization(MvpPolicies.SaleView)
+            .RequireCsrf();
+
         group.MapPost("/{id:guid}/void", async (Guid id, VoidSaleRequest request, ISalesService service, HttpContext http, CancellationToken ct) =>
             {
                 var actor = http.User.GetActor();

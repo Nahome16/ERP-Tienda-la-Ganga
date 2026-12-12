@@ -185,7 +185,7 @@ export function PaymentModal({ totalNio, settings, busy, error, onConfirm, onCan
                 <>
                   <div className="pv-row-2">
                     <select aria-label="Banco de la transferencia" value={draft.bank} onChange={(event) => update({ bank: event.target.value })}>
-                      {settings.banks.length === 0 && <option value="">Sin bancos configurados</option>}
+                      <option value="">Pendiente de confirmar</option>
                       {settings.banks.map((bank) => <option key={bank} value={bank}>{bank}</option>)}
                     </select>
                     <input
@@ -196,6 +196,7 @@ export function PaymentModal({ totalNio, settings, busy, error, onConfirm, onCan
                   <div className="pv-chips">
                     <button type="button" disabled={pendingFill <= 0} onClick={() => update({ amount: String(pendingFill) })}>Todo lo pendiente</button>
                   </div>
+                  <p className="pv-hint">Si el cliente todavía no indicó el banco, dejá “Pendiente de confirmar”. El recibo imprimirá un espacio para escribirlo al entregar.</p>
                 </>
               )}
 
@@ -235,7 +236,7 @@ export function PaymentModal({ totalNio, settings, busy, error, onConfirm, onCan
                           <strong>{methodLabel[payment.method]}</strong>
                           <span>
                             {payment.currency === 'USD' ? 'US$' : 'C$'}
-                            {payment.method === 'Transfer' && payment.bank ? ` · ${payment.bank}` : ''}
+                            {payment.method === 'Transfer' ? ` · ${payment.bank || 'Pendiente de confirmar'}` : ''}
                             {payment.reference ? ` · ref. ${payment.reference}` : ''}
                           </span>
                         </div>

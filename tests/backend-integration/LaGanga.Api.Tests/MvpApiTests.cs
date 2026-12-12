@@ -428,35 +428,57 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
     }
 
     [PostgresFact]
-    public async Task SaleIsCountedInItsOwnBusinessDayEvenIfTheRegisterWasOpenedTheDayBefore()
+    public async Task PreviousDayCashMustCloseWhileAnotherRegisterKeepsItsOwnSalesIndependent()
     {
         var catalogs = await LoadCatalogsAsync();
-        var product = await CreateProductAsync(catalogs, "Camisa caja abierta dos días", 690m, [(10, null)]);
+        var product = await CreateProductAsync(catalogs, "Camisa cajas por día", 690m, [(10, null)]);
         var variantId = product.GetProperty("variants")[0].GetProperty("id").GetGuid();
-        var seller = await CreateSellerAsync();
-        var session = await OpenCashAsync(seller, 0m, 0m);
-        _ = await PostSaleAsync(seller, session, Guid.NewGuid(), [(variantId, 1, 690m)], null, null, [Pay("Cash", "NIO", 690m)]);
+        var previousSeller = await CreateSellerAsync();
+        var previousSession = await OpenCashAsync(previousSeller, 0m, 0m);
 
-        // La caja se había abierto ayer por la tarde (hora de Managua) y sigue abierta hoy.
+        // La primera persona dejó su caja abierta desde ayer.
         var managua = TimeSpan.FromHours(-6);
         var todayDate = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(managua).DateTime);
         var yesterdayDate = todayDate.AddDays(-1);
         var openedYesterday = new DateTimeOffset(yesterdayDate.ToDateTime(new TimeOnly(15, 0)), managua).ToUniversalTime();
         await fixture.ExecuteSqlAsync(
-            $"UPDATE sales.cash_sessions SET \"OpenedAtUtc\" = '{openedYesterday:yyyy-MM-dd HH:mm:ss}+00' WHERE \"Id\" = '{session}'");
+            $"UPDATE sales.cash_sessions SET \"OpenedAtUtc\" = '{openedYesterday:yyyy-MM-dd HH:mm:ss}+00' WHERE \"Id\" = '{previousSession}'");
+
+        // Esa misma sesión no puede vender hoy y el servidor explica que primero debe cerrarse.
+        var staleSale = await PostSaleRawAsync(previousSeller, previousSession, Guid.NewGuid(), [(variantId, 1, 690m)], null, null,
+            [Pay("Cash", "NIO", 690m)]);
+        Assert.Equal(HttpStatusCode.Conflict, staleSale.StatusCode);
+        Assert.Equal("cash_session_previous_day", await ApiTestHelpers.ReadProblemCodeAsync(staleSale));
+
+        // Tampoco puede abrir otra caja mientras conserve la anterior.
+        var registers = await GetAsync(previousSeller.Client, "/api/v1/cash/registers");
+        var freeRegister = registers.EnumerateArray().Single(item => item.GetProperty("openSession").ValueKind == JsonValueKind.Null);
+        var reopen = await PostRawAsync(previousSeller.Client, previousSeller.Csrf, "/api/v1/cash/sessions",
+            new { registerId = freeRegister.GetProperty("id").GetGuid(), openingFloatNio = 0m, openingFloatUsd = 0m });
+        Assert.Equal(HttpStatusCode.Conflict, reopen.StatusCode);
+        Assert.Equal("user_has_open_session", await ApiTestHelpers.ReadProblemCodeAsync(reopen));
+
+        // Otra persona sí puede abrir la otra caja hoy; su venta pertenece solo a su propio cierre.
+        var todaySeller = await CreateSellerAsync();
+        var todaySession = await OpenCashAsync(todaySeller, 0m, 0m);
+        _ = await PostSaleAsync(todaySeller, todaySession, Guid.NewGuid(), [(variantId, 1, 690m)], null, null, [Pay("Cash", "NIO", 690m)]);
+
+        var previousSummary = await GetAsync(previousSeller.Client, $"/api/v1/cash/sessions/{previousSession}/summary");
+        Assert.Equal(0, previousSummary.GetProperty("totals").GetProperty("salesCount").GetInt32());
+        Assert.Equal(0m, previousSummary.GetProperty("totals").GetProperty("netTotalNio").GetDecimal());
+        var todaySummary = await GetAsync(todaySeller.Client, $"/api/v1/cash/sessions/{todaySession}/summary");
+        Assert.Equal(1, todaySummary.GetProperty("totals").GetProperty("salesCount").GetInt32());
+        Assert.Equal(690m, todaySummary.GetProperty("totals").GetProperty("netTotalNio").GetDecimal());
 
         var yesterday = await GetAsync(fixture.Admin, $"/api/v1/cash/consolidated?date={yesterdayDate:yyyy-MM-dd}");
-        var yesterdayTotals = yesterday.GetProperty("totals");
-        Assert.Equal(0, yesterdayTotals.GetProperty("salesCount").GetInt32());
-        Assert.Equal(0m, yesterdayTotals.GetProperty("netTotalNio").GetDecimal());
-        Assert.Contains(yesterday.GetProperty("sessions").EnumerateArray(), item => item.GetProperty("session").GetProperty("id").GetGuid() == session);
+        Assert.Contains(yesterday.GetProperty("sessions").EnumerateArray(), item => item.GetProperty("session").GetProperty("id").GetGuid() == previousSession);
 
         var today = await GetAsync(fixture.Admin, $"/api/v1/cash/consolidated?date={todayDate:yyyy-MM-dd}");
-        Assert.True(today.GetProperty("totals").GetProperty("netTotalNio").GetDecimal() >= 690m);
-        Assert.True(today.GetProperty("totals").GetProperty("salesCount").GetInt32() >= 1);
-        Assert.Contains(today.GetProperty("sessions").EnumerateArray(), item => item.GetProperty("session").GetProperty("id").GetGuid() == session);
+        Assert.DoesNotContain(today.GetProperty("sessions").EnumerateArray(), item => item.GetProperty("session").GetProperty("id").GetGuid() == previousSession);
+        Assert.Contains(today.GetProperty("sessions").EnumerateArray(), item => item.GetProperty("session").GetProperty("id").GetGuid() == todaySession);
 
-        _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{session}/close", new { countedCashNio = 690m, countedCashUsd = 0m });
+        _ = await PostAsync(previousSeller.Client, previousSeller.Csrf, $"/api/v1/cash/sessions/{previousSession}/close", new { countedCashNio = 0m, countedCashUsd = 0m });
+        _ = await PostAsync(todaySeller.Client, todaySeller.Csrf, $"/api/v1/cash/sessions/{todaySession}/close", new { countedCashNio = 690m, countedCashUsd = 0m });
     }
 
     [PostgresFact]
@@ -537,6 +559,50 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
         var consolidated = await GetAsync(fixture.Admin, $"/api/v1/cash/consolidated?date={today}");
         Assert.True(consolidated.GetProperty("expectedCardUsd").GetDecimal() >= 20m);
         Assert.True(consolidated.GetProperty("expectedTransferUsd").GetDecimal() >= 10m);
+    }
+
+    [PostgresFact]
+    public async Task PendingTransferCanConfirmBankWithoutChangingCashTotals()
+    {
+        var catalogs = await LoadCatalogsAsync();
+        var product = await CreateProductAsync(catalogs, "Camisa transferencia pendiente", 850m, [(3, null)]);
+        var variantId = product.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        var seller = await CreateSellerAsync();
+        var session = await OpenCashAsync(seller, 0m, 0m);
+
+        var result = await PostSaleAsync(seller, session, Guid.NewGuid(), [(variantId, 1, 850m)], null, null,
+            [Pay("Transfer", "NIO", 850m)]);
+        var sale = result.GetProperty("sale");
+        var saleId = sale.GetProperty("id").GetGuid();
+        var payment = Assert.Single(sale.GetProperty("payments").EnumerateArray());
+        var paymentId = payment.GetProperty("id").GetGuid();
+        Assert.Equal(JsonValueKind.Null, payment.GetProperty("bank").ValueKind);
+
+        var pendingSummary = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{session}/summary");
+        Assert.Equal(850m, pendingSummary.GetProperty("expectedTransferNio").GetDecimal());
+        Assert.Contains(pendingSummary.GetProperty("totals").GetProperty("transfersByBank").EnumerateArray(),
+            item => item.GetProperty("bank").GetString() == "Pendiente de confirmar" && item.GetProperty("totalNio").GetDecimal() == 850m);
+
+        var confirmed = await PutAsync(seller.Client, seller.Csrf, $"/api/v1/sales/{saleId}/transfers/{paymentId}",
+            new { bank = "BAC", reference = "Entrega-33" });
+        var confirmedPayment = Assert.Single(confirmed.GetProperty("payments").EnumerateArray());
+        Assert.Equal("BAC", confirmedPayment.GetProperty("bank").GetString());
+        Assert.Equal("Entrega-33", confirmedPayment.GetProperty("reference").GetString());
+        Assert.Equal(850m, confirmed.GetProperty("totalNio").GetDecimal());
+
+        var confirmedSummary = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{session}/summary");
+        Assert.Equal(850m, confirmedSummary.GetProperty("expectedTransferNio").GetDecimal());
+        Assert.Contains(confirmedSummary.GetProperty("totals").GetProperty("transfersByBank").EnumerateArray(),
+            item => item.GetProperty("bank").GetString() == "BAC" && item.GetProperty("totalNio").GetDecimal() == 850m);
+        Assert.DoesNotContain(confirmedSummary.GetProperty("totals").GetProperty("transfersByBank").EnumerateArray(),
+            item => item.GetProperty("bank").GetString() == "Pendiente de confirmar");
+
+        _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{session}/close", new
+        {
+            countedCashNio = 0m,
+            countedCashUsd = 0m,
+            countedTransferNio = 850m,
+        });
     }
 
     [PostgresFact]
@@ -713,21 +779,12 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
         var voided = await PostRawAsync(fixture.Admin, fixture.AdminCsrf, $"/api/v1/sales/{saleId}/void", new { reason = "Prueba de anulación" });
         Assert.Equal("sale_has_exchanges", await ApiTestHelpers.ReadProblemCodeAsync(voided));
 
-        // Una venta de hace 10 días (hecha sin conexión) ya está fuera del plazo de 4 días.
-        using var oldSaleResponse = await PostRawAsync(seller.Client, seller.Csrf, "/api/v1/pos/sales", new
-        {
-            clientSaleId = Guid.NewGuid(),
-            cashSessionId = session,
-            channel = "Store",
-            createdAtUtc = DateTimeOffset.UtcNow.AddDays(-10),
-            isOffline = true,
-            lines = new[] { new { variantId = small, quantity = 1, unitPrice = 900m } },
-            discount = (object?)null,
-            discountApprovalId = (Guid?)null,
-            payments = new[] { Pay("Cash", "NIO", 900m) },
-            note = (string?)null,
-        });
-        var oldSale = (await ReadAsync(oldSaleResponse)).GetProperty("sale");
+        // Una venta desplazada a hace 10 días ya está fuera del plazo de 4 días.
+        var oldSaleResult = await PostSaleAsync(seller, session, Guid.NewGuid(), [(small, 1, 900m)], null, null, [Pay("Cash", "NIO", 900m)]);
+        var oldSale = oldSaleResult.GetProperty("sale");
+        var oldSaleId = oldSale.GetProperty("id").GetGuid();
+        await fixture.ExecuteSqlAsync(
+            $"UPDATE sales.sales SET \"CreatedAtUtc\" = \"CreatedAtUtc\" - INTERVAL '10 days', \"ReceivedAtUtc\" = \"ReceivedAtUtc\" - INTERVAL '10 days' WHERE \"Id\" = '{oldSaleId}'");
         var expired = await GetAsync(seller.Client, $"/api/v1/exchanges/lookup?number={oldSale.GetProperty("number").GetString()}");
         Assert.False(expired.GetProperty("canExchange").GetBoolean());
         var expiredPost = await PostRawAsync(seller.Client, seller.Csrf, "/api/v1/exchanges", new
@@ -743,7 +800,6 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
         Assert.Equal("exchange_window_expired", await ApiTestHelpers.ReadProblemCodeAsync(expiredPost));
 
         // Anular desde la caja: el vendedor necesita la autorización del administrador.
-        var oldSaleId = oldSale.GetProperty("id").GetGuid();
         var voidWithout = await PostRawAsync(seller.Client, seller.Csrf, $"/api/v1/pos/sales/{oldSaleId}/void", new { reason = "Se cobró de más por error" });
         Assert.Equal("approval_required", await ApiTestHelpers.ReadProblemCodeAsync(voidWithout));
         var voidedFromPos = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/pos/sales/{oldSaleId}/void", new
@@ -754,7 +810,56 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
         });
         Assert.Equal("Voided", voidedFromPos.GetProperty("status").GetString());
 
-        _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{session}/close", new { countedCashNio = 2700m, countedCashUsd = 0m });
+        _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{session}/close", new { countedCashNio = 1800m, countedCashUsd = 0m });
+    }
+
+    [PostgresFact]
+    public async Task ExchangeOfPreviousDayReceiptDoesNotBecomeSaleOfCurrentCashSession()
+    {
+        var catalogs = await LoadCatalogsAsync();
+        var product = await CreateProductAsync(catalogs, "Vestido cambio otro día", 750m, [(3, 300m), (3, 300m)]);
+        var originalVariant = product.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        var newVariant = product.GetProperty("variants")[1].GetProperty("id").GetGuid();
+        var seller = await CreateSellerAsync();
+
+        // Se registra y cierra la venta original; luego se sitúa tres días atrás para representar la factura antigua.
+        var oldSession = await OpenCashAsync(seller, 0m, 0m);
+        var sold = await PostSaleAsync(seller, oldSession, Guid.NewGuid(), [(originalVariant, 1, 750m)], null, null, [Pay("Cash", "NIO", 750m)]);
+        var sale = sold.GetProperty("sale");
+        var saleId = sale.GetProperty("id").GetGuid();
+        _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{oldSession}/close", new { countedCashNio = 750m, countedCashUsd = 0m });
+        await fixture.ExecuteSqlAsync(
+            $"UPDATE sales.sales SET \"CreatedAtUtc\" = \"CreatedAtUtc\" - INTERVAL '3 days', \"ReceivedAtUtc\" = \"ReceivedAtUtc\" - INTERVAL '3 days' WHERE \"Id\" = '{saleId}'; " +
+            $"UPDATE sales.cash_sessions SET \"OpenedAtUtc\" = \"OpenedAtUtc\" - INTERVAL '3 days', \"ClosedAtUtc\" = \"ClosedAtUtc\" - INTERVAL '3 days' WHERE \"Id\" = '{oldSession}'");
+
+        var currentSession = await OpenCashAsync(seller, 0m, 0m);
+        var lookup = await GetAsync(seller.Client, $"/api/v1/exchanges/lookup?number={sale.GetProperty("number").GetString()}");
+        Assert.True(lookup.GetProperty("canExchange").GetBoolean());
+        Assert.Equal(3, lookup.GetProperty("daysSinceSale").GetInt32());
+        var saleLineId = lookup.GetProperty("lines")[0].GetProperty("saleLineId").GetGuid();
+
+        _ = await PostAsync(seller.Client, seller.Csrf, "/api/v1/exchanges", new
+        {
+            clientExchangeId = Guid.NewGuid(),
+            saleId,
+            cashSessionId = currentSession,
+            items = new[] { new { saleLineId, quantity = 1, newVariantId = newVariant } },
+            note = "Cambio de talla de factura anterior",
+            approverUsername = CatalogApiFixture.AdminUsername,
+            approverPassword = CatalogApiFixture.DefaultPassword,
+        }, HttpStatusCode.Created);
+
+        // El cambio mueve inventario, pero no crea una venta ni dinero en la caja actual.
+        var currentSummary = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{currentSession}/summary");
+        Assert.Equal(0, currentSummary.GetProperty("totals").GetProperty("salesCount").GetInt32());
+        Assert.Equal(0m, currentSummary.GetProperty("totals").GetProperty("netTotalNio").GetDecimal());
+        Assert.Equal(0m, currentSummary.GetProperty("expectedCashNio").GetDecimal());
+
+        var oldSummary = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{oldSession}/summary");
+        Assert.Equal(1, oldSummary.GetProperty("totals").GetProperty("salesCount").GetInt32());
+        Assert.Equal(750m, oldSummary.GetProperty("totals").GetProperty("netTotalNio").GetDecimal());
+
+        _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{currentSession}/close", new { countedCashNio = 0m, countedCashUsd = 0m });
     }
 
     // ---------------------------------------------------------------- ayudas
@@ -882,6 +987,14 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
     {
         using var response = await PostRawAsync(client, csrf, url, body);
         Assert.True(response.StatusCode == expected, $"POST {url} → {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        return await ReadAsync(response);
+    }
+
+    private static async Task<JsonElement> PutAsync(HttpClient client, string csrf, string url, object body)
+    {
+        using var request = ApiTestHelpers.Build(HttpMethod.Put, url, csrf, body);
+        using var response = await client.SendAsync(request);
+        Assert.True(response.IsSuccessStatusCode, $"PUT {url} → {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         return await ReadAsync(response);
     }
 

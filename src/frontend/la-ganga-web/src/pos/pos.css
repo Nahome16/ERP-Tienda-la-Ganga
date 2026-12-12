@@ -384,6 +384,7 @@ button.pv-pending:hover:not(:disabled) { border-color: var(--teal, #0c555b); bac
 .pv-sale-actions { display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1; }
 .pv-sale-msg { display: flex; align-items: flex-start; gap: 6px; grid-column: 1 / -1; margin: 0; color: var(--pv-bad); font-size: .82rem; font-weight: 600; }
 .pv-sale-msg svg { margin-top: 2px; }
+.pv-transfer-pending { display: flex; align-items: center; gap: 6px; grid-column: 1 / -1; margin: 0; color: #7b4a00; font-size: .82rem; font-weight: 700; }
 .pv-sale-detail { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--pv-soft-line); border-radius: 12px; background: #faf6ee; }
 .pv-sale-detail h3 { margin: 0 0 6px; font-size: .95rem; }
 .pv-sale-detail ul { margin: 0; padding-left: 18px; font-size: .88rem; line-height: 1.6; }
@@ -609,6 +610,12 @@ button.pv-pending:hover:not(:disabled) { border-color: var(--teal, #0c555b); bac
 .pv-modal .pv-sales-search { display: flex; flex-direction: row; align-items: center; gap: 8px; margin-bottom: 10px; padding: 0 12px; color: #6d6860; border: 1px solid #e4d9c6; border-radius: 12px; background: #fff; }
 .pv-modal .pv-sales-search input { flex: 1; min-width: 0; min-height: 44px; padding: 0; color: var(--ink, #082f35); border: 0; outline: 0; background: transparent; font: inherit; }
 .pv-modal .pv-sales-search:focus-within { border-color: var(--teal, #0c555b); box-shadow: 0 0 0 3px rgba(12,85,91,.12); }
+.pv-pending-transfers { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid #ead3a6; border-radius: 12px; background: #fff8e8; }
+.pv-pending-transfers.is-active { border-color: #c88619; box-shadow: 0 0 0 2px rgba(200,134,25,.12); }
+.pv-pending-transfers > div { display: grid; gap: 2px; }
+.pv-pending-transfers strong { font-size: .9rem; }
+.pv-pending-transfers small { color: #6d6860; font-size: .78rem; }
+.pv-confirm-transfer { display: grid; gap: 14px; }
 .pv-sales-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-bottom: 12px; }
 .pv-sales-kpi { display: grid; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid #efe6d6; border-radius: 12px; background: #fffdf9; }
 .pv-sales-kpi span { color: #6d6860; font-size: .72rem; font-weight: 750; letter-spacing: .03em; text-transform: uppercase; }
@@ -622,6 +629,8 @@ button.pv-pending:hover:not(:disabled) { border-color: var(--teal, #0c555b); bac
   .pv-sales-date { justify-content: space-between; }
   .pv-calendar-day { min-height: 44px; }
   .pv-calendar-total { display: none; }
+  .pv-pending-transfers { grid-template-columns: auto minmax(0, 1fr); }
+  .pv-pending-transfers .pv-btn { grid-column: 1 / -1; width: 100%; }
   .pv-calendar-day.has-sales::after { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; opacity: .7; }
 }
 .pv-modal .pv-calendar-range input { width: 18px; min-height: 18px; height: 18px; flex: none; padding: 0; accent-color: var(--teal, #0c555b); box-shadow: none; }

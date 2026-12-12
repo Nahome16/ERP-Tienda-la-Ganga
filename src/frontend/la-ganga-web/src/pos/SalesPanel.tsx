@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeftRight, Ban, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock, Printer, ReceiptText, RefreshCw, Search,
+  ArrowLeftRight, Ban, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock, Landmark, Printer, ReceiptText, RefreshCw, Search,
   TriangleAlert, WifiOff, type LucideIcon,
 } from 'lucide-react'
-import type { CashSession, PaymentMethod, Sale, SaleChannel } from '../lib/apiTypes'
+import type { CashSession, PaymentMethod, Sale, SaleChannel, SalePayment } from '../lib/apiTypes'
 import { formatNio } from '../lib/money'
 import { channelLabel, formatDateTime, formatTime, mergeSales, type SaleRow } from './format'
 import {
@@ -13,6 +13,8 @@ import {
 import { Modal } from './Modal'
 import { VoidSaleModal } from './VoidSaleModal'
 import { errorMessage, posRequest } from './net'
+import { ConfirmTransferModal } from './ConfirmTransferModal'
+import { isPendingTransfer, pendingTransferBankLabel } from './payments'
 import type { OutboxEntry } from './types'
 
 type SalesPanelProps = {
@@ -30,6 +32,8 @@ type SalesPanelProps = {
   onVoided: (sale: Sale, reload: boolean) => void
   /** Abre el cambio de talla con el recibo de esa venta (si el usuario puede hacer cambios). */
   onExchange?: (sale: Sale) => void
+  /** Bancos configurados; se usan al completar transferencias pendientes. */
+  banks: string[]
 }
 
 type CalendarDay = { count: number; totalNio: number }
@@ -44,7 +48,7 @@ const quickButtons = [
 
 const compactNio = (value: number) => (value >= 1000 ? `C$ ${(value / 1000).toLocaleString('es-NI', { maximumFractionDigits: 1 })} mil` : formatNio(value))
 
-export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry, onRetryAll, onClose, canVoidDirect, onVoided, onExchange }: SalesPanelProps) {
+export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry, onRetryAll, onClose, canVoidDirect, onVoided, onExchange, banks }: SalesPanelProps) {
   const today = managuaDate()
   const [period, setPeriod] = useState<SalesPeriod>({ kind: 'session' })
   const [voiding, setVoiding] = useState<Sale | null>(null)
@@ -58,6 +62,8 @@ export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry
   const [rangeMode, setRangeMode] = useState(false)
   const [rangeStart, setRangeStart] = useState<string | null>(null)
   const [days, setDays] = useState<Record<string, CalendarDay>>({})
+  const [pendingTransfersOnly, setPendingTransfersOnly] = useState(false)
+  const [confirmingTransfer, setConfirmingTransfer] = useState<{ sale: Sale; payment: SalePayment } | null>(null)
 
   const salesUrl = period.kind === 'session'
     ? `/api/v1/cash/sessions/${session.id}/sales`
@@ -101,7 +107,14 @@ export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry
     ),
     [entries, serverSales, period, session.id],
   )
-  const visible = useMemo(() => searchSales(rows, query), [rows, query])
+  const pendingTransferRows = useMemo(
+    () => rows.filter((row) => row.sale.status !== 'Voided' && row.sale.payments.some(isPendingTransfer)),
+    [rows],
+  )
+  const visible = useMemo(
+    () => searchSales(pendingTransfersOnly ? pendingTransferRows : rows, query),
+    [rows, pendingTransferRows, pendingTransfersOnly, query],
+  )
   const summary = useMemo(() => summarizeSales(visible.map((row) => row.sale)), [visible])
   const needsAttention = rows.some((row) => row.status === 'attention' || row.status === 'pending')
   const detail = visible.find((row) => row.clientSaleId === detailId) ?? null
@@ -216,6 +229,26 @@ export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry
           />
         </label>
 
+        <section className={`pv-pending-transfers${pendingTransfersOnly ? ' is-active' : ''}`} aria-label="Transferencias pendientes de confirmar">
+          <span className="pv-badge-icon pv-badge-warn" aria-hidden="true"><Landmark size={22} strokeWidth={1.75} /></span>
+          <div>
+            <strong>Transferencias pendientes de confirmar</strong>
+            <small>
+              {pendingTransferRows.length === 0
+                ? 'No hay transferencias pendientes en este período.'
+                : `${pendingTransferRows.length} ${pendingTransferRows.length === 1 ? 'venta necesita' : 'ventas necesitan'} completar el banco.`}
+            </small>
+          </div>
+          <button
+            type="button" className="pv-btn pv-btn-small pv-btn-secondary"
+            disabled={pendingTransferRows.length === 0}
+            aria-pressed={pendingTransfersOnly}
+            onClick={() => { setPendingTransfersOnly((value) => !value); setDetailId(null) }}
+          >
+            {pendingTransfersOnly ? 'Ver todas las ventas' : `Ver pendientes (${pendingTransferRows.length})`}
+          </button>
+        </section>
+
         {!online && <p className="pv-banner pv-banner-warn"><WifiOff size={18} strokeWidth={1.75} aria-hidden="true" /><span>Sin conexión: se muestran solo las ventas guardadas en este equipo.</span></p>}
         {error && <p className="pv-banner pv-banner-error" role="alert"><CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" /><span>{error}</span></p>}
 
@@ -224,13 +257,18 @@ export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry
         {visible.length === 0 && !loading && (
           <div className="pv-empty">
             <span className="pv-badge-icon" aria-hidden="true"><ReceiptText size={26} strokeWidth={1.75} /></span>
-            <p>{query.trim() ? `Ninguna venta coincide con «${query.trim()}».` : period.kind === 'session' ? 'Todavía no hay ventas en este turno.' : `No hay ventas: ${describePeriod(period, today).toLowerCase()}.`}</p>
+            <p>{query.trim()
+              ? `Ninguna venta coincide con «${query.trim()}».`
+              : pendingTransfersOnly
+                ? 'No hay transferencias pendientes de confirmar en este período.'
+                : period.kind === 'session' ? 'Todavía no hay ventas en este turno.' : `No hay ventas: ${describePeriod(period, today).toLowerCase()}.`}</p>
           </div>
         )}
         {visible.length > 0 && (
           <ul className="pv-sales-list">
             {visible.map((row) => {
               const currentTurn = row.sale.cashSessionId === session.id
+              const pendingPayment = row.sale.payments.find(isPendingTransfer)
               return (
                 <SaleItem
                   key={row.clientSaleId} row={row} onPrint={onPrint} onRetry={onRetry} showDate={showDate}
@@ -238,6 +276,10 @@ export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry
                   // Anular solo en el turno abierto: una venta de un turno ya cerrado descuadraría su arqueo.
                   onVoid={online && currentTurn && (row.status === 'sent' || row.status === 'review') && row.sale.id ? () => setVoiding(row.sale) : undefined}
                   onExchange={onExchange && online && row.sale.id && (row.status === 'sent' || row.status === 'review') ? () => onExchange(row.sale) : undefined}
+                  pendingTransfer={pendingPayment !== undefined}
+                  onConfirmTransfer={online && pendingPayment?.id && (row.status === 'sent' || row.status === 'review')
+                    ? () => setConfirmingTransfer({ sale: row.sale, payment: pendingPayment })
+                    : undefined}
                 />
               )
             })}
@@ -253,6 +295,15 @@ export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry
               ))}
             </ul>
             {detail.sale.shipping && <p className="pv-note">Envío {formatNio(detail.sale.shipping.costNio)} a {detail.sale.shipping.destination}</p>}
+            <ul>
+              {detail.sale.payments.map((payment, index) => (
+                <li key={payment.id ?? `${payment.method}-${index}`}>
+                  {methodNames[payment.method]}: {formatNio(payment.amountNio)}
+                  {payment.method === 'Transfer' ? ` · ${payment.bank || pendingTransferBankLabel}` : ''}
+                  {payment.reference ? ` · ref. ${payment.reference}` : ''}
+                </li>
+              ))}
+            </ul>
             {detail.detail && <p className="pv-note">{detail.detail}</p>}
             {detail.entry?.lastError && detail.status !== 'sent' && <p className="pv-error">{detail.entry.lastError}</p>}
           </div>
@@ -267,6 +318,18 @@ export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry
             setVoiding(null)
             setServerSales((current) => current.map((item) => (item.id === sale.id ? sale : item)))
             onVoided(sale, reload)
+          }}
+        />
+      )}
+      {confirmingTransfer && (
+        <ConfirmTransferModal
+          sale={confirmingTransfer.sale}
+          payment={confirmingTransfer.payment}
+          banks={banks}
+          onClose={() => setConfirmingTransfer(null)}
+          onConfirmed={(updated) => {
+            setConfirmingTransfer(null)
+            setServerSales((current) => current.map((item) => (item.id === updated.id ? updated : item)))
           }}
         />
       )}
@@ -297,13 +360,15 @@ const statusIcons: Record<SaleRow['status'], LucideIcon> = {
   pending: Clock, sent: CircleCheck, review: TriangleAlert, voided: Ban, attention: CircleAlert,
 }
 
-function SaleItem({ row, onPrint, onRetry, onDetail, onVoid, onExchange, showDate }: {
+function SaleItem({ row, onPrint, onRetry, onDetail, onVoid, onExchange, pendingTransfer, onConfirmTransfer, showDate }: {
   row: SaleRow
   onPrint: (sale: Sale) => void
   onRetry: (clientSaleId: string) => void
   onDetail: () => void
   onVoid?: () => void
   onExchange?: () => void
+  pendingTransfer: boolean
+  onConfirmTransfer?: () => void
   /** En rangos de varios días se muestra la fecha, no solo la hora. */
   showDate: boolean
 }) {
@@ -317,10 +382,12 @@ function SaleItem({ row, onPrint, onRetry, onDetail, onVoid, onExchange, showDat
       </div>
       <b className="pv-sale-total">{formatNio(sale.totalNio)}</b>
       <span className={`pv-pill pv-pill-${row.status}`}><StatusIcon size={13} strokeWidth={2} aria-hidden="true" />{row.label}</span>
+      {pendingTransfer && <p className="pv-transfer-pending"><Landmark size={14} strokeWidth={1.75} aria-hidden="true" />Transferencia pendiente de confirmar</p>}
       <div className="pv-sale-actions">
         <button type="button" className="pv-btn pv-btn-small pv-btn-secondary" onClick={() => onPrint(sale)}><Printer size={16} strokeWidth={1.75} aria-hidden="true" />Recibo</button>
         <button type="button" className="pv-btn pv-btn-small pv-btn-secondary" onClick={onDetail}>Detalle</button>
         {onExchange && <button type="button" className="pv-btn pv-btn-small pv-btn-secondary" onClick={onExchange}><ArrowLeftRight size={16} strokeWidth={1.75} aria-hidden="true" />Cambio</button>}
+        {onConfirmTransfer && <button type="button" className="pv-btn pv-btn-small pv-btn-primary" onClick={onConfirmTransfer}><Landmark size={16} strokeWidth={1.75} aria-hidden="true" />Confirmar banco</button>}
         {onVoid && <button type="button" className="pv-btn pv-btn-small pv-btn-secondary pv-btn-void" onClick={onVoid}><Ban size={16} strokeWidth={1.75} aria-hidden="true" />Anular</button>}
         {row.entry && (row.status === 'attention' || (row.status === 'pending' && row.entry.attempts > 0)) && (
           <button type="button" className="pv-btn pv-btn-small pv-btn-secondary" onClick={() => onRetry(row.clientSaleId)}>Reintentar</button>

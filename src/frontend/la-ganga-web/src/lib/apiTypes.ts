@@ -192,6 +192,8 @@ export type SaleLine = {
 }
 
 export type SalePayment = {
+  /** Identificador del servidor; null mientras la venta todavía está solo en el equipo. */
+  id: string | null
   method: PaymentMethod
   currency: Currency
   amount: number

@@ -5,6 +5,21 @@ export const channelLabel: Record<SaleChannel, string> = { Store: 'Tienda', What
 export const channels: SaleChannel[] = ['Store', 'WhatsApp', 'Facebook']
 
 const managua = { timeZone: 'America/Managua' } as const
+const businessDateFormat = new Intl.DateTimeFormat('en-CA', {
+  ...managua, year: 'numeric', month: '2-digit', day: '2-digit',
+})
+const displayDateFormat = new Intl.DateTimeFormat('es-NI', {
+  ...managua, dateStyle: 'medium',
+})
+
+/** Fecha comercial de Managua (YYYY-MM-DD) para comparar aperturas y ventas. */
+export function businessDate(value: string | number | Date): string {
+  return businessDateFormat.format(typeof value === 'number' ? new Date(value) : value instanceof Date ? value : new Date(value))
+}
+
+export function formatBusinessDate(value: string | number | Date): string {
+  return displayDateFormat.format(typeof value === 'number' ? new Date(value) : value instanceof Date ? value : new Date(value))
+}
 
 export function formatTime(iso: string): string {
   return new Intl.DateTimeFormat('es-NI', { ...managua, hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(iso))

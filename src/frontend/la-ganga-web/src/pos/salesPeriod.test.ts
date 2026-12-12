@@ -44,10 +44,10 @@ describe('períodos', () => {
 describe('buscar y resumir ventas', () => {
   const sales = [
     sale({ number: 'V-000123', totalNio: 650, customerName: 'María Pérez', lines: [{ variantId: 'v', productName: 'Camisa Oxford', sizeName: 'M', colorName: 'Azul', quantity: 1, unitPrice: 650, lineTotalNio: 650 }] as Sale['lines'],
-      payments: [{ method: 'Cash', currency: 'NIO', amount: 700, exchangeRate: null, amountNio: 700, bank: null, reference: null }], changeNio: 50 }),
+      payments: [{ id: null, method: 'Cash', currency: 'NIO', amount: 700, exchangeRate: null, amountNio: 700, bank: null, reference: null }], changeNio: 50 }),
     sale({ number: 'V-000124', totalNio: 1280, channel: 'WhatsApp', shipping: { costNio: 80, destination: 'Masaya', recipient: null, phone: null, carrier: null },
       lines: [{ variantId: 'w', productName: 'Pantalón Jean', sizeName: '32', colorName: 'Azul', quantity: 2, unitPrice: 600, lineTotalNio: 1200 }] as Sale['lines'],
-      payments: [{ method: 'Transfer', currency: 'NIO', amount: 1280, exchangeRate: null, amountNio: 1280, bank: 'BAC', reference: null }] }),
+      payments: [{ id: null, method: 'Transfer', currency: 'NIO', amount: 1280, exchangeRate: null, amountNio: 1280, bank: 'BAC', reference: null }] }),
     sale({ number: 'V-000125', totalNio: 300, status: 'Voided' }),
   ]
   const rows = sales.map(row)

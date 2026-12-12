@@ -219,6 +219,7 @@ public sealed record SaleLineDto(
     decimal LineTotalNio);
 
 public sealed record SalePaymentDto(
+    Guid Id,
     PaymentMethod Method,
     Currency Currency,
     decimal Amount,
@@ -275,6 +276,8 @@ public sealed record VoidSaleRequest(string? Reason);
 
 public sealed record ResolveReviewRequest(string? Note);
 
+public sealed record ConfirmTransferRequest(string? Bank, string? Reference);
+
 public interface ISalesService
 {
     Task<ServiceResult<SaleResultDto>> RegisterAsync(SaleRequest request, Actor actor, CancellationToken cancellationToken);
@@ -303,6 +306,13 @@ public interface ISalesService
         CancellationToken cancellationToken);
 
     Task<ServiceResult<SaleDto>> GetAsync(Guid id, Actor actor, CancellationToken cancellationToken);
+
+    Task<ServiceResult<SaleDto>> ConfirmTransferAsync(
+        Guid saleId,
+        Guid paymentId,
+        ConfirmTransferRequest request,
+        Actor actor,
+        CancellationToken cancellationToken);
 
     Task<ServiceResult<SaleDto>> VoidAsync(Guid id, VoidSaleRequest request, Actor actor, CancellationToken cancellationToken);
 

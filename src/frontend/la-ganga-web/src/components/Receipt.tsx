@@ -76,7 +76,10 @@ export function Receipt({ sale, settings }: ReceiptProps) {
       <hr className="receipt-rule" />
       {sale.payments.map((payment, index) => (
         <div className="receipt-row" key={`${payment.method}-${index}`}>
-          <span>{methodLabel[payment.method]}{payment.bank ? ` (${payment.bank})` : ''}</span>
+          <span>
+            {methodLabel[payment.method]}
+            {payment.method === 'Transfer' ? payment.bank ? ` (${payment.bank})` : ' · Banco: ______________' : ''}
+          </span>
           <span>{payment.currency === 'USD' ? `${formatUsd(payment.amount)} @ ${payment.exchangeRate}` : formatNio(payment.amount)}</span>
         </div>
       ))}

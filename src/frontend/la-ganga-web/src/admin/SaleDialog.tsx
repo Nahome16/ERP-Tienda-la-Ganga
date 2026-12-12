@@ -134,7 +134,10 @@ export function SaleDialog({ sale, user, onClose, onChanged }: {
             <ul className="adm-pay-list">
               {sale.payments.map((payment, index) => (
                 <li key={`${payment.method}-${index}`}>
-                  <strong>{methodLabels[payment.method] ?? payment.method}{payment.bank ? ` ${payment.bank}` : ''}</strong>
+                  <strong>
+                    {methodLabels[payment.method] ?? payment.method}
+                    {payment.method === 'Transfer' ? ` ${payment.bank || 'Pendiente de confirmar'}` : ''}
+                  </strong>
                   {' · '}
                   {payment.currency === 'USD' ? `${formatUsd(payment.amount)} @ ${payment.exchangeRate ?? '—'} = ${formatNio(payment.amountNio)}` : formatNio(payment.amountNio)}
                   {payment.reference && <small className="row-sub">ref. {payment.reference}</small>}

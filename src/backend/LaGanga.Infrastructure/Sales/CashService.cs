@@ -1,3 +1,4 @@
+using System.Globalization;
 using LaGanga.Application.Common;
 using LaGanga.Application.Sales;
 using LaGanga.Application.Settings;
@@ -14,6 +15,7 @@ public sealed class CashService(
     TimeProvider timeProvider) : ICashService
 {
     private const string OpenRegisterIndex = "UX_cash_sessions_open_register";
+    private const string PendingTransferBank = "Pendiente de confirmar";
 
     public async Task<IReadOnlyList<CashRegisterDto>> ListRegistersAsync(CancellationToken cancellationToken)
     {
@@ -53,9 +55,14 @@ public sealed class CashService(
             return Result.Fail<CashSessionDto>(ServiceErrorKind.Validation, "validation_failed", "Elegí una caja válida.", "registerId");
         }
 
-        if (await dbContext.CashSessions.AnyAsync(session => session.OpenedByUserId == actor.UserId && session.ClosedAtUtc == null, cancellationToken))
+        var userOpenSession = await dbContext.CashSessions.AsNoTracking().Include(session => session.Register)
+            .SingleOrDefaultAsync(session => session.OpenedByUserId == actor.UserId && session.ClosedAtUtc == null, cancellationToken);
+        if (userOpenSession is not null)
         {
-            return Result.Fail<CashSessionDto>(ServiceErrorKind.Conflict, "user_has_open_session", "Ya tenés una caja abierta. Cerrala antes de abrir otra.");
+            return Result.Fail<CashSessionDto>(
+                ServiceErrorKind.Conflict,
+                "user_has_open_session",
+                OpenSessionMessage(userOpenSession));
         }
 
         if (await dbContext.CashSessions.AnyAsync(session => session.RegisterId == register.Id && session.ClosedAtUtc == null, cancellationToken))
@@ -201,14 +208,13 @@ public sealed class CashService(
     public async Task<CashConsolidatedDto> GetConsolidatedAsync(DateOnly businessDate, CancellationToken cancellationToken)
     {
         var (start, end) = BusinessTime.DayRangeUtc(businessDate);
-        // Cuentan las cajas que estuvieron abiertas durante el día (no solo las que se abrieron ese día):
-        // una caja abierta el 9 y usada el 10 aparece en ambos días.
+        // Cada apertura pertenece a una sola fecha comercial. Una caja que quedó abierta
+        // desde ayer sigue pendiente en ayer y no contamina el consolidado de hoy.
         var sessions = await dbContext.CashSessions.AsNoTracking().Include(session => session.Register)
-            .Where(session => session.OpenedAtUtc < end && (session.ClosedAtUtc == null || session.ClosedAtUtc >= start))
+            .Where(session => session.OpenedAtUtc >= start && session.OpenedAtUtc < end)
             .OrderBy(session => session.Register.Name).ThenBy(session => session.OpenedAtUtc).ToListAsync(cancellationToken);
         var summaries = await SummarizeAsync(sessions, cancellationToken);
 
-        // Las ventas del día se agrupan por la fecha comercial de cada venta, no por la de apertura de su caja.
         var sessionById = sessions.ToDictionary(session => session.Id);
         var sales = (await LoadSalesAsync(sessions.Select(session => session.Id).ToArray(), cancellationToken))
             .Where(sale => IsInBusinessDay(sale, start, end) && IncludedAtClose(sale, sessionById[sale.CashSessionId]))
@@ -262,7 +268,7 @@ public sealed class CashService(
             payments.Where(p => p.Method == method && p.Currency == currency).Sum(p => p.AmountNio);
 
         var banks = payments.Where(p => p.Method == PaymentMethod.Transfer)
-            .GroupBy(p => string.IsNullOrWhiteSpace(p.Bank) ? "Sin banco" : p.Bank!, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(p => string.IsNullOrWhiteSpace(p.Bank) ? PendingTransferBank : p.Bank!, StringComparer.OrdinalIgnoreCase)
             .Select(group => new BankTotalDto(
                 group.Key,
                 group.Sum(p => p.AmountNio),
@@ -314,8 +320,11 @@ public sealed class CashService(
         {
             // Un cierre es una fotografía inmutable. Una venta offline recibida
             // después del cierre queda para revisión, pero no reescribe el arqueo.
+            var (start, end) = BusinessTime.DayRangeUtc(BusinessTime.ToBusinessDate(session.OpenedAtUtc));
             var totals = ComputeTotals(
-                bySession[session.Id].Where(sale => IncludedAtClose(sale, session)).ToArray(),
+                bySession[session.Id]
+                    .Where(sale => IsInBusinessDay(sale, start, end) && IncludedAtClose(sale, session))
+                    .ToArray(),
                 sale => WasVoidedAfterClose(sale, session));
             var expectedNio = session.OpeningFloatNio + totals.CashNioTendered - totals.ChangeGivenNio;
             var expectedUsd = session.OpeningFloatUsd + totals.CashUsdTendered;
@@ -381,5 +390,11 @@ public sealed class CashService(
         var distinct = ids.Distinct().ToArray();
         return await dbContext.Users.AsNoTracking().Where(user => distinct.Contains(user.Id))
             .ToDictionaryAsync(user => user.Id, user => user.DisplayName, cancellationToken);
+    }
+
+    private static string OpenSessionMessage(CashSession session)
+    {
+        var date = BusinessTime.ToBusinessDate(session.OpenedAtUtc).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        return $"Ya tenés {session.Register.Name} abierta desde el {date}. Cerrala antes de abrir una caja para otro día.";
     }
 }

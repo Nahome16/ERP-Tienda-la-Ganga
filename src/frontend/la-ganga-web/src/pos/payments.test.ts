@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SaleRequestPayment } from '../lib/apiTypes'
 import { computePayments } from '../lib/money'
 import {
-  amountForPending, checkDraft, draftToPayment, emptyDraft, evaluatePayments, parseAmount, usdToNio,
+  amountForPending, checkDraft, describePayment, draftToPayment, emptyDraft, evaluatePayments, isPendingTransfer, parseAmount, usdToNio,
   type PaymentDraft,
 } from './payments'
 
@@ -114,11 +114,11 @@ describe('evaluatePayments', () => {
     expect(evaluatePayments(500, [pay({ method: 'Transfer', amount: '500' }), pay({ method: 'Card', amount: '100' })]).valid).toBe(false)
   })
 
-  it('exige banco en la transferencia cuando hay bancos configurados', () => {
+  it('permite dejar la transferencia pendiente de confirmar', () => {
     const payments = [pay({ method: 'Transfer', amount: '500', bank: '' })]
-    expect(evaluatePayments(500, payments, true).valid).toBe(false)
-    expect(evaluatePayments(500, payments, true).error).toMatch(/banco/)
-    expect(evaluatePayments(500, payments, false).valid).toBe(true)
+    expect(evaluatePayments(500, payments, true).valid).toBe(true)
+    expect(isPendingTransfer(payments[0])).toBe(true)
+    expect(describePayment(payments[0])).toBe('Transferencia · Pendiente de confirmar')
   })
 
   it('un pago en dólares sin tasa no es válido', () => {
@@ -153,10 +153,10 @@ describe('checkDraft', () => {
     expect(cash.changeNio).toBe(300)
   })
 
-  it('transferencia sin banco no se puede agregar', () => {
+  it('transferencia sin banco se agrega como pendiente de confirmar', () => {
     const result = checkDraft(500, [], draft({ method: 'Transfer', amount: '100', bank: '' }), rate, true)
-    expect(result.payment).toBeNull()
-    expect(result.error).toMatch(/banco/)
+    expect(result.payment).toMatchObject({ method: 'Transfer', bank: null })
+    expect(result.error).toBeNull()
   })
 })
 

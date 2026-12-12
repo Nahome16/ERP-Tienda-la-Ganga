@@ -7,6 +7,7 @@ export type PayCurrency = SaleRequestPayment['currency']
 export const payMethods: PayMethod[] = ['Cash', 'Transfer', 'Card']
 export const payCurrencies: PayCurrency[] = ['NIO', 'USD']
 export const methodLabel: Record<PayMethod, string> = { Cash: 'Efectivo', Transfer: 'Transferencia', Card: 'Tarjeta' }
+export const pendingTransferBankLabel = 'Pendiente de confirmar'
 export const currencyLabel: Record<PayCurrency, string> = { NIO: 'Córdobas (C$)', USD: 'Dólares (US$)' }
 export const currencyShort: Record<PayCurrency, string> = { NIO: 'C$', USD: 'US$' }
 
@@ -85,10 +86,12 @@ export type PaymentEvaluation = {
  *  - pagado ≥ total;
  *  - solo el efectivo da cambio, siempre en córdobas, y el cambio no puede superar el
  *    efectivo recibido (en C$ equivalentes): transferencia y tarjeta no pueden dejar pagado de más;
- *  - la transferencia exige banco cuando hay bancos configurados;
+ *  - una transferencia puede quedar sin banco para confirmarlo al entregar el pedido;
  *  - todo pago en dólares lleva la tasa.
  */
 export function evaluatePayments(totalNio: number, payments: SaleRequestPayment[], banksAvailable = true): PaymentEvaluation {
+  // Se conserva el parámetro por compatibilidad con quienes ya pasan la configuración de bancos.
+  void banksAvailable
   const paidNio = round2(payments.reduce((sum, payment) => sum + paymentNio(payment), 0))
   const pendingNio = round2(Math.max(0, totalNio - paidNio))
   const changeNio = round2(Math.max(0, paidNio - totalNio))
@@ -99,8 +102,6 @@ export function evaluatePayments(totalNio: number, payments: SaleRequestPayment[
     error = `Transferencia y tarjeta suman ${formatNio(round2(changeNio - cashNio))} de más. Solo el efectivo puede dar cambio: bajá ese monto o cobrá la diferencia en efectivo.`
   } else if (payments.some((payment) => payment.currency === 'USD' && !((payment.exchangeRate ?? 0) > 0))) {
     error = 'Falta la tasa del dólar. Sincronizá la configuración o cobrá en córdobas.'
-  } else if (banksAvailable && payments.some((payment) => payment.method === 'Transfer' && !payment.bank)) {
-    error = 'Elegí el banco de la transferencia.'
   }
   const valid = totalNio > 0 && pendingNio === 0 && error === null && payments.length > 0
   return { paidNio, pendingNio, changeNio, cashNio, nonCashNio, valid, error }
@@ -122,13 +123,17 @@ export function checkDraft(
   const payment = draftToPayment(draft, usdRate)
   if (!payment) return { payment: null, error: null, changeNio: 0 }
   const after = evaluatePayments(totalNio, [...existing, payment], banksAvailable)
-  // Sobrepago de transferencia/tarjeta, banco faltante o tasa faltante bloquean al agregar; la falta de dinero no.
+  // Sobrepago de transferencia/tarjeta o tasa faltante bloquean al agregar; la falta de dinero no.
   if (after.error) return { payment: null, error: after.error, changeNio: after.changeNio }
   return { payment, error: null, changeNio: after.changeNio }
 }
 
-/** Método y banco: «Transferencia · BAC». */
+export function isPendingTransfer(payment: Pick<SaleRequestPayment, 'method' | 'bank'>): boolean {
+  return payment.method === 'Transfer' && !payment.bank?.trim()
+}
+
+/** Método y banco: «Transferencia · BAC» o «Transferencia · Pendiente de confirmar». */
 export function describePayment(payment: SaleRequestPayment): string {
-  const bank = payment.method === 'Transfer' && payment.bank ? ` · ${payment.bank}` : ''
+  const bank = payment.method === 'Transfer' ? ` · ${payment.bank || pendingTransferBankLabel}` : ''
   return `${methodLabel[payment.method]}${bank}`
 }
