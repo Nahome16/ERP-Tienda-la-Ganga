@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CircleAlert, CircleCheck, Printer, TriangleAlert } from 'lucide-react'
-import type { CashSession, CashSummary } from '../lib/apiTypes'
+import type { CashSession, CashSummary, CashTotals } from '../lib/apiTypes'
+import { cashDrawerBreakdown } from '../lib/cashDrawer'
 import { formatNio, formatUsd, round2 } from '../lib/money'
 import { channelLabel, formatDateTime } from './format'
 import { Modal } from './Modal'
@@ -42,6 +43,30 @@ function Diff({ value, format }: { value: number | null; format: (amount: number
 
 function Row({ label, children, strong = false }: { label: string; children: ReactNode; strong?: boolean }) {
   return <div className={`pv-sum-row${strong ? ' is-strong' : ''}`}><span>{label}</span><b>{children}</b></div>
+}
+
+function CashOpeningCard({ summary }: { summary: CashSummary }) {
+  const drawer = cashDrawerBreakdown(summary)
+  return (
+    <div className="pv-opening-card">
+      <Row label="Ingreso de apertura (fondo)">{formatNio(drawer.openingNio)} · {formatUsd(drawer.openingUsd)}</Row>
+      <Row label="Movimiento neto del turno">{formatNio(drawer.movementNio)} · {formatUsd(drawer.movementUsd)}</Row>
+      <Row label="Total esperado en gaveta" strong>{formatNio(drawer.expectedNio)} · {formatUsd(drawer.expectedUsd)}</Row>
+      <p>El fondo de apertura sirve para cuadrar el efectivo físico; no forma parte de las ventas del día.</p>
+    </div>
+  )
+}
+
+function DeliveryRows({ totals }: { totals: CashTotals }) {
+  if ((totals.shippingCount ?? 0) === 0) return null
+  return (
+    <>
+      <h3 className="pv-sub">Delivery (separado de ventas)</h3>
+      {(totals.internalDeliveryCount ?? 0) > 0 && <Row label={`Delivery interno (${totals.internalDeliveryCount})`}>{formatNio(totals.internalDeliveryTotalNio ?? 0)}</Row>}
+      {(totals.externalDeliveryCount ?? 0) > 0 && <Row label={`Delivery externo (${totals.externalDeliveryCount})`}>{formatNio(totals.externalDeliveryTotalNio ?? 0)}</Row>}
+      <Row label={`Total delivery (${totals.shippingCount})`} strong>{formatNio(totals.shippingTotalNio ?? 0)}</Row>
+    </>
+  )
 }
 
 /** Tabla Esperado / Verificado / Diferencia, agrupada por método; lo que no tuvo movimientos se muestra en una línea. */
@@ -232,6 +257,7 @@ export function CloseCashModal({
       >
         <div className="pv-summary">
           <p className="pv-note">{summary.session.registerName} · {formatDateTime(summary.session.openedAtUtc)} → {summary.session.closedAtUtc ? formatDateTime(summary.session.closedAtUtc) : ''}</p>
+          <CashOpeningCard summary={summary} />
           <ReconTable rows={reconciliationRows(summary)} />
           {summary.session.closingNotes && <p className="pv-note">Notas: {summary.session.closingNotes}</p>}
           <div className="pv-summary-grid">
@@ -241,14 +267,23 @@ export function CloseCashModal({
               <Row label="Anuladas">{totals.voidedCount} · {formatNio(totals.voidedTotalNio)}</Row>
               <Row label="Venta bruta">{formatNio(totals.grossTotalNio)}</Row>
               <Row label="Descuentos">−{formatNio(totals.discountTotalNio)}</Row>
-              {(totals.shippingTotalNio ?? 0) > 0 && <Row label={`Envíos (${totals.shippingCount ?? 0})`}>+{formatNio(totals.shippingTotalNio ?? 0)}</Row>}
               <Row label="Total vendido" strong>{formatNio(totals.netTotalNio)}</Row>
+              <DeliveryRows totals={totals} />
+              {(totals.productExchangeCount ?? 0) > 0 && (
+                <>
+                  <h3 className="pv-sub">Cambios por otro producto</h3>
+                  <Row label={`Diferencias cobradas (${totals.productExchangeCount ?? 0})`}>+{formatNio(totals.exchangeChargesNio ?? 0)}</Row>
+                  <Row label="Diferencias devueltas">−{formatNio(totals.exchangeRefundsNio ?? 0)}</Row>
+                  <Row label="Movimiento neto de caja" strong>{formatNio(totals.exchangeNetNio ?? 0)}</Row>
+                  <Row label="Ventas + diferencias" strong>{formatNio(totals.netTotalNio + (totals.exchangeNetNio ?? 0))}</Row>
+                </>
+              )}
               {totals.reviewCount > 0 && <p className="pv-banner pv-banner-warn"><TriangleAlert size={18} strokeWidth={1.75} aria-hidden="true" /><span>{totals.reviewCount} venta(s) con revisión pendiente.</span></p>}
               {totals.byChannel.length > 0 && <h3 className="pv-sub">Por canal</h3>}
               {totals.byChannel.map((item) => <Row key={item.channel} label={`${channelLabel[item.channel]} (${item.salesCount})`}>{formatNio(item.totalNio)}</Row>)}
             </section>
             <section>
-              <h3>Vendido por método de pago</h3>
+              <h3>Recibido por método (ventas + delivery)</h3>
               <Row label="Efectivo (neto)" strong>{formatNio(totals.cashTotalNio)}</Row>
               {cashLines.map(([label, value]) => <Row key={label} label={`· ${label}`}>{value}</Row>)}
               <Row label="Transferencias" strong>{formatNio(totals.transferTotalNio)}</Row>
@@ -332,6 +367,7 @@ export function CloseCashModal({
         {confirming ? (
           <div className="pv-summary">
             <p className="pv-note">Revisá el resumen. Lo esperado lo calcula el sistema; lo verificado es lo que escribiste.</p>
+            {exp && <CashOpeningCard summary={exp} />}
             <ReconTable rows={rows} />
             {hasDifferences && <p className="pv-banner pv-banner-warn"><CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" /><span>Hay diferencias. Podés revisar los montos o cerrar igual y dejar una nota.</span></p>}
             {notes.trim() && <p className="pv-note">Notas: {notes.trim()}</p>}
@@ -342,11 +378,7 @@ export function CloseCashModal({
 
             <section className="pv-close-sec" aria-label="Efectivo">
               <h3><i className="pv-step">1</i> Efectivo</h3>
-              <div className="pv-expect">
-                <span>Esperado en la gaveta (con el fondo inicial)</span>
-                <b>{exp ? formatNio(exp.expectedCashNio) : '…'}</b>
-                <b>{exp ? formatUsd(exp.expectedCashUsd) : '…'}</b>
-              </div>
+              {exp ? <CashOpeningCard summary={exp} /> : <div className="pv-expect"><span>Calculando el cuadre de efectivo…</span><b>…</b><b>…</b></div>}
               <div className="pv-close-grid">
                 <div>
                   <h4>Córdobas (C$)</h4>

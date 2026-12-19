@@ -1,5 +1,5 @@
 import type { CashSummary } from '../lib/apiTypes'
-import { formatNio, formatUsd } from '../lib/money'
+import { cashDrawerBreakdown } from '../lib/cashDrawer'
 import type { SlipData } from './CashSlip'
 import { formatDateTime } from './format'
 import { methodsFromSummary } from './reconciliation'
@@ -23,9 +23,9 @@ export function slipFromSummary(storeName: string, summary: CashSummary): SlipDa
       ['Cajero', session.openedByName],
       ['Apertura', formatDateTime(session.openedAtUtc)],
       ['Cierre', session.closedAtUtc ? formatDateTime(session.closedAtUtc) : 'Caja abierta'],
-      ['Fondo inicial', `${formatNio(session.openingFloatNio)} / ${formatUsd(session.openingFloatUsd)}`],
     ],
     totals: summary.totals,
+    drawer: cashDrawerBreakdown(summary),
     methods: methodsFromSummary(summary),
     open: session.closedAtUtc === null,
     notes: session.closingNotes,

@@ -92,6 +92,7 @@ public sealed class SaleConfiguration : IEntityTypeConfiguration<Sale>
         builder.Property(sale => sale.ShippingRecipient).HasMaxLength(120);
         builder.Property(sale => sale.ShippingPhone).HasMaxLength(30);
         builder.Property(sale => sale.ShippingCarrier).HasMaxLength(120);
+        builder.Property(sale => sale.DeliveryKind).HasConversion<string>().HasMaxLength(20);
         builder.Property(sale => sale.VoidReason).HasMaxLength(500);
         builder.HasOne(sale => sale.CashSession).WithMany().HasForeignKey(sale => sale.CashSessionId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<UserAccount>().WithMany().HasForeignKey(sale => sale.SellerUserId).OnDelete(DeleteBehavior.Restrict);
@@ -167,6 +168,13 @@ public sealed class SaleExchangeConfiguration : IEntityTypeConfiguration<SaleExc
         builder.Property(exchange => exchange.Number)
             .HasDefaultValueSql($"nextval('{SalesSchema.Name}.{SalesSchema.ExchangeNumberSequence}')")
             .ValueGeneratedOnAdd();
+        builder.Property(exchange => exchange.Kind).HasConversion<string>().HasMaxLength(20);
+        builder.Property(exchange => exchange.ReturnedCreditNio).HasPrecision(18, 2);
+        builder.Property(exchange => exchange.NewTotalNio).HasPrecision(18, 2);
+        builder.Property(exchange => exchange.DifferenceNio).HasPrecision(18, 2);
+        builder.Property(exchange => exchange.SettlementMethod).HasConversion<string>().HasMaxLength(20);
+        builder.Property(exchange => exchange.SettlementBank).HasMaxLength(100);
+        builder.Property(exchange => exchange.SettlementReference).HasMaxLength(100);
         builder.Property(exchange => exchange.Note).HasMaxLength(SaleExchange.NoteMaxLength);
         builder.HasOne<Sale>().WithMany().HasForeignKey(exchange => exchange.SaleId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<CashSession>().WithMany().HasForeignKey(exchange => exchange.CashSessionId).OnDelete(DeleteBehavior.Restrict);
@@ -189,6 +197,11 @@ public sealed class SaleExchangeLineConfiguration : IEntityTypeConfiguration<Sal
         builder.Property(line => line.Id).ValueGeneratedNever();
         builder.Property(line => line.ProductName).HasMaxLength(Product.NameMaxLength).IsRequired();
         builder.Property(line => line.UnitPrice).HasPrecision(18, 2);
+        builder.Property(line => line.NewProductName).HasMaxLength(Product.NameMaxLength).IsRequired();
+        builder.Property(line => line.ReturnedDiscountPerUnitNio).HasPrecision(18, 2);
+        builder.Property(line => line.ReturnedCreditUnitNio).HasPrecision(18, 2);
+        builder.Property(line => line.NewUnitPriceNio).HasPrecision(18, 2);
+        builder.Property(line => line.DifferenceNio).HasPrecision(18, 2);
         builder.Property(line => line.ReturnedSizeName).HasMaxLength(60).IsRequired();
         builder.Property(line => line.ReturnedColorName).HasMaxLength(60).IsRequired();
         builder.Property(line => line.ReturnedBarcode).HasMaxLength(ProductVariant.BarcodeMaxLength).IsRequired();

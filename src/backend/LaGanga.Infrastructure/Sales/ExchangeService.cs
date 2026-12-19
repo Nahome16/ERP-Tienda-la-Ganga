@@ -13,8 +13,8 @@ using Npgsql;
 namespace LaGanga.Infrastructure.Sales;
 
 /// <summary>
-/// Cambios de talla o color: el cliente devuelve prendas de una venta y se lleva otra variante
-/// del mismo producto. No mueve dinero; ajusta existencias, Kardex y las entradas por socio.
+/// Cambios vinculados a una venta: talla/color sin dinero u otro producto liquidando únicamente
+/// la diferencia en la caja actual. Ajusta existencias, Kardex y las entradas por socio.
 /// </summary>
 public sealed class ExchangeService : IExchangeService
 {
@@ -143,7 +143,8 @@ public sealed class ExchangeService : IExchangeService
         if (!actor.Has(PermissionNames.SaleVoid))
         {
             var approval = await verifier.VerifyAsync(
-                new SupervisorCredentials(request.ApproverUsername, request.ApproverPassword), PermissionNames.SaleVoid, "un cambio de talla", cancellationToken);
+                new SupervisorCredentials(request.ApproverUsername, request.ApproverPassword), PermissionNames.SaleVoid,
+                request.Kind == SaleExchangeKind.Product ? "un cambio por otro producto" : "un cambio de talla", cancellationToken);
             if (!approval.Succeeded)
             {
                 return Result.Fail<ExchangeResultDto>(approval.Error!);
@@ -152,21 +153,46 @@ public sealed class ExchangeService : IExchangeService
             authorizedBy = approval.Value!.DisplayName;
         }
 
+        CashSession? cashSession = null;
         if (request.CashSessionId is { } sessionId)
         {
-            var session = await dbContext.CashSessions.AsNoTracking().SingleOrDefaultAsync(candidate => candidate.Id == sessionId, cancellationToken);
-            if (session is null)
+            cashSession = await dbContext.CashSessions.AsNoTracking().SingleOrDefaultAsync(candidate => candidate.Id == sessionId, cancellationToken);
+            if (cashSession is null)
             {
                 return Result.Fail<ExchangeResultDto>(ServiceErrorKind.Unprocessable, "session_not_found", "La caja indicada no existe.");
             }
 
-            if (session.OpenedByUserId != actor.UserId)
+            if (cashSession.OpenedByUserId != actor.UserId)
             {
                 return Result.Fail<ExchangeResultDto>(ServiceErrorKind.Forbidden, "session_not_yours", "Esa caja pertenece a otra persona.");
             }
         }
 
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+        if (request.Kind == SaleExchangeKind.Product)
+        {
+            if (cashSession is null)
+            {
+                return Result.Fail<ExchangeResultDto>(ServiceErrorKind.Conflict, "cash_session_required", "Abrí tu caja de hoy antes de cambiar por otro producto.");
+            }
+
+            // Evita que la caja se cierre entre la validación y el registro de la diferencia.
+            cashSession = await dbContext.CashSessions
+                .FromSqlInterpolated($"SELECT * FROM sales.cash_sessions WHERE \"Id\" = {cashSession.Id} FOR UPDATE")
+                .AsNoTracking()
+                .SingleAsync(cancellationToken);
+            if (!cashSession.IsOpen)
+            {
+                return Result.Fail<ExchangeResultDto>(ServiceErrorKind.Conflict, "cash_session_required", "Abrí tu caja de hoy antes de cambiar por otro producto.");
+            }
+
+            var today = BusinessTime.ToBusinessDate(timeProvider.GetUtcNow());
+            if (BusinessTime.ToBusinessDate(cashSession.OpenedAtUtc) != today)
+            {
+                return Result.Fail<ExchangeResultDto>(ServiceErrorKind.Conflict, "cash_session_previous_day", "Cerrá la caja pendiente y abrí la caja de hoy antes de registrar el cambio.");
+            }
+        }
 
         // La venta se bloquea para que dos cambios simultáneos no devuelvan la misma prenda dos veces.
         var sale = await dbContext.Sales
@@ -220,7 +246,15 @@ public sealed class ExchangeService : IExchangeService
             join product in dbContext.Products on variant.ProductId equals product.Id
             join size in dbContext.Sizes on variant.SizeId equals size.Id
             join color in dbContext.Colors on variant.ColorId equals color.Id
-            select new VariantInfo(variant.Id, variant.ProductId, product.Name, size.Name, color.Name, variant.Barcode, variant.IsActive && product.IsActive))
+            select new VariantInfo(
+                variant.Id,
+                variant.ProductId,
+                product.Name,
+                size.Name,
+                color.Name,
+                variant.Barcode,
+                variant.PriceOverride ?? product.BasePrice,
+                variant.IsActive && product.IsActive))
             .ToDictionaryAsync(variant => variant.Id, cancellationToken);
 
         foreach (var item in request.Items!)
@@ -231,12 +265,22 @@ public sealed class ExchangeService : IExchangeService
                 return Result.Fail<ExchangeResultDto>(ServiceErrorKind.Unprocessable, "variant_not_found", "La talla o color elegido ya no existe en el sistema.");
             }
 
-            if (target.ProductId != info[line.VariantId].ProductId)
+            var returned = info[line.VariantId];
+            if (request.Kind == SaleExchangeKind.Variant && target.ProductId != returned.ProductId)
             {
                 return Result.Fail<ExchangeResultDto>(
                     ServiceErrorKind.Unprocessable,
                     "different_product",
                     $"Solo se cambia por otra talla o color de {line.ProductName}.");
+            }
+
+            if (request.Kind == SaleExchangeKind.Product && target.ProductId == returned.ProductId)
+            {
+                return Result.Fail<ExchangeResultDto>(
+                    ServiceErrorKind.Validation,
+                    "same_product",
+                    "Para otra talla o color del mismo producto usá la opción principal de cambio de talla.",
+                    "items");
             }
 
             if (target.Id == line.VariantId)
@@ -250,6 +294,54 @@ public sealed class ExchangeService : IExchangeService
                     ServiceErrorKind.Unprocessable,
                     "variant_inactive",
                     $"{target.ProductName} ({target.SizeName}, {target.ColorName}) está inactivo.");
+            }
+
+            if (request.Kind == SaleExchangeKind.Product && item.ReturnedDiscountPerUnitNio > line.UnitPrice)
+            {
+                return Result.Fail<ExchangeResultDto>(
+                    ServiceErrorKind.Validation,
+                    "invalid_exchange_discount",
+                    "El descuento indicado no puede superar el precio pagado por la prenda.",
+                    "items");
+            }
+
+            if (request.Kind == SaleExchangeKind.Product && target.Price >= line.UnitPrice && item.ReturnedDiscountPerUnitNio != 0)
+            {
+                return Result.Fail<ExchangeResultDto>(
+                    ServiceErrorKind.Validation,
+                    "exchange_discount_not_needed",
+                    "El descuento de la prenda original solo se pregunta cuando podría corresponder una devolución.",
+                    "items");
+            }
+        }
+
+        decimal returnedCreditNio = 0;
+        decimal newTotalNio = 0;
+        decimal differenceNio = 0;
+        if (request.Kind == SaleExchangeKind.Product)
+        {
+            var item = request.Items!.Single();
+            var line = linesById[item.SaleLineId];
+            var target = info[item.NewVariantId];
+            returnedCreditNio = Money.Round((line.UnitPrice - item.ReturnedDiscountPerUnitNio) * item.Quantity);
+            newTotalNio = Money.Round(target.Price * item.Quantity);
+            differenceNio = Money.Round(newTotalNio - returnedCreditNio);
+            if (differenceNio != 0 && request.SettlementMethod is null)
+            {
+                return Result.Fail<ExchangeResultDto>(
+                    ServiceErrorKind.Validation,
+                    "settlement_required",
+                    differenceNio > 0 ? "Elegí cómo se pagó la diferencia." : "Elegí cómo se devolvió la diferencia.",
+                    "settlementMethod");
+            }
+
+            if (differenceNio != 0 && request.SettlementMethod == PaymentMethod.Transfer && string.IsNullOrWhiteSpace(request.SettlementBank))
+            {
+                return Result.Fail<ExchangeResultDto>(
+                    ServiceErrorKind.Validation,
+                    "settlement_bank_required",
+                    "Elegí el banco de la transferencia.",
+                    "settlementBank");
             }
         }
 
@@ -271,13 +363,35 @@ public sealed class ExchangeService : IExchangeService
         }
 
         var now = timeProvider.GetUtcNow();
-        var exchange = new SaleExchange(Guid.NewGuid(), request.ClientExchangeId, sale.Id, request.CashSessionId, actor.UserId, now, request.Note);
-        var reason = $"Cambio de talla de la venta {SaleNumber(sale.Number)}";
+        var exchange = new SaleExchange(
+            Guid.NewGuid(),
+            request.ClientExchangeId,
+            sale.Id,
+            request.CashSessionId,
+            actor.UserId,
+            now,
+            request.Note,
+            request.Kind,
+            returnedCreditNio,
+            newTotalNio,
+            differenceNio,
+            differenceNio == 0 ? null : request.SettlementMethod,
+            differenceNio != 0 && request.SettlementMethod == PaymentMethod.Transfer ? request.SettlementBank : null,
+            differenceNio != 0 && request.SettlementMethod is PaymentMethod.Transfer or PaymentMethod.Card ? request.SettlementReference : null);
+        var reason = request.Kind == SaleExchangeKind.Product
+            ? $"Cambio por otro producto de la venta {SaleNumber(sale.Number)}"
+            : $"Cambio de talla de la venta {SaleNumber(sale.Number)}";
         foreach (var item in request.Items!)
         {
             var line = linesById[item.SaleLineId];
             var returned = info[line.VariantId];
             var target = info[item.NewVariantId];
+            var discountPerUnit = request.Kind == SaleExchangeKind.Product ? Money.Round(item.ReturnedDiscountPerUnitNio) : 0;
+            var creditPerUnit = request.Kind == SaleExchangeKind.Product ? Money.Round(line.UnitPrice - discountPerUnit) : line.UnitPrice;
+            var newUnitPrice = request.Kind == SaleExchangeKind.Product ? Money.Round(target.Price) : line.UnitPrice;
+            var itemDifference = request.Kind == SaleExchangeKind.Product
+                ? Money.Round((newUnitPrice - creditPerUnit) * item.Quantity)
+                : 0;
 
             var returnedBalance = BalanceFor(balances, returned.Id);
             returnedBalance.Quantity += item.Quantity;
@@ -306,9 +420,14 @@ public sealed class ExchangeService : IExchangeService
                 returned.ColorName,
                 returned.Barcode,
                 target.Id,
+                target.ProductName,
                 target.SizeName,
                 target.ColorName,
-                target.Barcode));
+                target.Barcode,
+                discountPerUnit,
+                creditPerUnit,
+                newUnitPrice,
+                itemDifference));
         }
 
         foreach (var (variantId, balance) in balances)
@@ -319,7 +438,9 @@ public sealed class ExchangeService : IExchangeService
         dbContext.SaleExchanges.Add(exchange);
         var units = exchange.Lines.Sum(line => line.Quantity);
         audit.Add(actor.UserId, "sale.exchanged", "Sale", sale.Id.ToString(),
-            $"Cambio de talla de {units} prenda(s) de la venta {SaleNumber(sale.Number)}{(authorizedBy is null ? string.Empty : $", autorizado por {authorizedBy}")}.");
+            request.Kind == SaleExchangeKind.Product
+                ? $"Cambio por otro producto de la venta {SaleNumber(sale.Number)}; diferencia C$ {differenceNio:0.00}{(authorizedBy is null ? string.Empty : $", autorizado por {authorizedBy}")}."
+                : $"Cambio de talla de {units} prenda(s) de la venta {SaleNumber(sale.Number)}{(authorizedBy is null ? string.Empty : $", autorizado por {authorizedBy}")}.");
         try
         {
             await dbContext.SaveChangesAsync(cancellationToken);
@@ -386,6 +507,31 @@ public sealed class ExchangeService : IExchangeService
         if (request.Items.Any(item => item.Quantity is < 1 or > MaxQuantity || item.SaleLineId == Guid.Empty || item.NewVariantId == Guid.Empty))
         {
             return Bad("Cada prenda necesita una cantidad entera positiva y la talla o color nuevo.", "items");
+        }
+
+        if (!Enum.IsDefined(request.Kind))
+        {
+            return Bad("Elegí un tipo de cambio válido.", "kind");
+        }
+
+        if (request.Kind == SaleExchangeKind.Product && (request.Items.Count != 1 || request.Items[0].Quantity != 1))
+        {
+            return Bad("El cambio por otro producto admite una prenda a la vez.", "items");
+        }
+
+        if (request.Items.Any(item => item.ReturnedDiscountPerUnitNio is < 0 or > 100_000_000))
+        {
+            return Bad("El descuento informado para la prenda no puede ser negativo.", "items");
+        }
+
+        if (request.SettlementBank is { Length: > 100 })
+        {
+            return Bad("El banco admite hasta 100 caracteres.", "settlementBank");
+        }
+
+        if (request.SettlementReference is { Length: > 100 })
+        {
+            return Bad("La referencia admite hasta 100 caracteres.", "settlementReference");
         }
 
         if (request.Note is { Length: > SaleExchange.NoteMaxLength })
@@ -471,6 +617,13 @@ public sealed class ExchangeService : IExchangeService
             names.GetValueOrDefault(exchange.UserId, "—"),
             exchange.CashSessionId is { } sessionId ? registers.GetValueOrDefault(sessionId) : null,
             exchange.Note,
+            exchange.Kind,
+            exchange.ReturnedCreditNio,
+            exchange.NewTotalNio,
+            exchange.DifferenceNio,
+            exchange.SettlementMethod,
+            exchange.SettlementBank,
+            exchange.SettlementReference,
             exchange.Lines.Select(line => new ExchangeLineDto(
                 line.ProductName,
                 line.Quantity,
@@ -478,9 +631,14 @@ public sealed class ExchangeService : IExchangeService
                 line.ReturnedSizeName,
                 line.ReturnedColorName,
                 line.ReturnedBarcode,
+                line.NewProductName,
                 line.NewSizeName,
                 line.NewColorName,
-                line.NewBarcode)).ToArray()))
+                line.NewBarcode,
+                line.ReturnedDiscountPerUnitNio,
+                line.ReturnedCreditUnitNio,
+                line.NewUnitPriceNio,
+                line.DifferenceNio)).ToArray()))
             .ToArray();
     }
 
@@ -495,5 +653,6 @@ public sealed class ExchangeService : IExchangeService
         string SizeName,
         string ColorName,
         string Barcode,
+        decimal Price,
         bool IsActive);
 }

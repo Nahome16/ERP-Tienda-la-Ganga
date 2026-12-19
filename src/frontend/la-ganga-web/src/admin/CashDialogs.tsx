@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import type { CashSummary, CloseSessionRequest } from '../lib/apiTypes'
+import { cashDrawerBreakdown } from '../lib/cashDrawer'
 import { formatNio, formatUsd } from '../lib/money'
 import { closeSession, getSessionSummary } from './adminApi'
 import { BreakdownTables, Difference, ReconciliationBlock, TenderedBreakdown, TotalsList } from './CashReconciliation'
@@ -10,6 +11,18 @@ import { formatDateTime, messageFrom } from './format'
 import { useFetch } from './hooks'
 import { methodsFromSummary } from './reconciliation'
 import { Dialog, LoadError, Notice, Row, Spinner, Tag } from './ui'
+
+function CashOpeningRows({ summary }: { summary: CashSummary }) {
+  const drawer = cashDrawerBreakdown(summary)
+  return (
+    <div className="adm-opening-breakdown">
+      <Row label="Ingreso de apertura (fondo)">{formatNio(drawer.openingNio)} · {formatUsd(drawer.openingUsd)}</Row>
+      <Row label="Movimiento neto del turno">{formatNio(drawer.movementNio)} · {formatUsd(drawer.movementUsd)}</Row>
+      <Row label="Total esperado en gaveta">{formatNio(drawer.expectedNio)} · {formatUsd(drawer.expectedUsd)}</Row>
+      <p className="adm-help">El fondo de apertura se usa para cuadrar el conteo físico y no se suma a las ventas del día.</p>
+    </div>
+  )
+}
 
 /** Resumen completo de una caja, con impresión del cierre y opción de cerrarla. */
 export function SessionDialog({ sessionId, storeName, canClose, onClose, onChanged }: {
@@ -46,10 +59,12 @@ export function SessionDialog({ sessionId, storeName, canClose, onClose, onChang
               {summary.totals.voidedCount > 0 && <Tag tone="danger">{summary.totals.voidedCount} anulada{summary.totals.voidedCount === 1 ? '' : 's'} · {formatNio(summary.totals.voidedTotalNio)}</Tag>}
             </div>
 
-            <h3 className="adm-card-title">Esperado vs verificado</h3>
+            <h3 className="adm-card-title">Cuadre de efectivo</h3>
+            <CashOpeningRows summary={summary} />
+            <h3 className="adm-card-title" style={{ marginTop: 14 }}>Esperado vs verificado</h3>
             <ReconciliationBlock methods={methodsFromSummary(summary)} open={isOpen} scope="session" />
             <p className="adm-help" style={{ marginTop: 8 }}>
-              Efectivo contra el conteo físico (fondo inicial {formatNio(session.openingFloatNio)} y {formatUsd(session.openingFloatUsd)}), transferencias contra lo que se ve en el banco y tarjeta contra el cierre de lote de la terminal.
+              El ingreso de apertura se usa únicamente para el conteo físico. Transferencias se comparan contra el banco y tarjeta contra el cierre de lote de la terminal.
               {isOpen ? ' La conciliación aparece al cerrar la caja.' : ''}
             </p>
             {session.closingNotes && <p className="adm-help">Notas del cierre: {session.closingNotes}</p>}
@@ -155,8 +170,7 @@ export function CloseCashDialog({ summary, onClose, onClosed }: { summary: CashS
       <form id="close-cash-form" className="adm-form" onSubmit={(event) => { void submit(event) }}>
         <fieldset className="adm-section adm-rec-fieldset">
           <legend>Efectivo (conteo físico)</legend>
-          <Row label="Esperado C$">{formatNio(summary.expectedCashNio)}</Row>
-          <Row label="Esperado US$">{formatUsd(summary.expectedCashUsd)}</Row>
+          <CashOpeningRows summary={summary} />
           <div className="adm-grid-2" style={{ marginTop: 8 }}>
             <label className="adm-field">
               <span>Córdobas contados (C$)</span>

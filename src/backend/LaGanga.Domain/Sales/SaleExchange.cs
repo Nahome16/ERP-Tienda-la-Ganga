@@ -1,9 +1,14 @@
 namespace LaGanga.Domain.Sales;
 
+public enum SaleExchangeKind
+{
+    Variant,
+    Product,
+}
+
 /// <summary>
-/// Cambio de talla o color de prendas de una venta: el cliente devuelve unidades de una
-/// variante y se lleva otra variante del mismo producto. No mueve dinero: se mantiene el
-/// precio cobrado en la venta original. Se numera aparte (CT-000001).
+/// Cambio vinculado a una venta. Puede ser otra talla/color sin dinero o un producto
+/// distinto cuya diferencia se cobra o devuelve en la caja actual. Se numera aparte (CT-000001).
 /// </summary>
 public sealed class SaleExchange
 {
@@ -22,7 +27,14 @@ public sealed class SaleExchange
         Guid? cashSessionId,
         Guid userId,
         DateTimeOffset createdAtUtc,
-        string? note)
+        string? note,
+        SaleExchangeKind kind = SaleExchangeKind.Variant,
+        decimal returnedCreditNio = 0,
+        decimal newTotalNio = 0,
+        decimal differenceNio = 0,
+        PaymentMethod? settlementMethod = null,
+        string? settlementBank = null,
+        string? settlementReference = null)
     {
         Id = id;
         ClientExchangeId = clientExchangeId;
@@ -31,6 +43,13 @@ public sealed class SaleExchange
         UserId = userId;
         CreatedAtUtc = createdAtUtc;
         Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        Kind = kind;
+        ReturnedCreditNio = returnedCreditNio;
+        NewTotalNio = newTotalNio;
+        DifferenceNio = differenceNio;
+        SettlementMethod = settlementMethod;
+        SettlementBank = Clean(settlementBank);
+        SettlementReference = Clean(settlementReference);
     }
 
     public Guid Id { get; private set; }
@@ -51,9 +70,28 @@ public sealed class SaleExchange
 
     public string? Note { get; private set; }
 
+    public SaleExchangeKind Kind { get; private set; }
+
+    /// <summary>Valor efectivamente reconocido por la prenda que regresa.</summary>
+    public decimal ReturnedCreditNio { get; private set; }
+
+    /// <summary>Precio vigente de la prenda nueva.</summary>
+    public decimal NewTotalNio { get; private set; }
+
+    /// <summary>Positivo = cobro al cliente; negativo = devolución; cero = sin dinero.</summary>
+    public decimal DifferenceNio { get; private set; }
+
+    public PaymentMethod? SettlementMethod { get; private set; }
+
+    public string? SettlementBank { get; private set; }
+
+    public string? SettlementReference { get; private set; }
+
     public IReadOnlyCollection<SaleExchangeLine> Lines => _lines;
 
     public void AddLine(SaleExchangeLine line) => _lines.Add(line);
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
 public sealed class SaleExchangeLine
@@ -74,9 +112,14 @@ public sealed class SaleExchangeLine
         string returnedColorName,
         string returnedBarcode,
         Guid newVariantId,
+        string? newProductName,
         string newSizeName,
         string newColorName,
-        string newBarcode)
+        string newBarcode,
+        decimal returnedDiscountPerUnitNio = 0,
+        decimal returnedCreditUnitNio = 0,
+        decimal newUnitPriceNio = 0,
+        decimal differenceNio = 0)
     {
         Id = id;
         ExchangeId = exchangeId;
@@ -89,9 +132,14 @@ public sealed class SaleExchangeLine
         ReturnedColorName = returnedColorName;
         ReturnedBarcode = returnedBarcode;
         NewVariantId = newVariantId;
+        NewProductName = string.IsNullOrWhiteSpace(newProductName) ? productName : newProductName.Trim();
         NewSizeName = newSizeName;
         NewColorName = newColorName;
         NewBarcode = newBarcode;
+        ReturnedDiscountPerUnitNio = returnedDiscountPerUnitNio;
+        ReturnedCreditUnitNio = returnedCreditUnitNio;
+        NewUnitPriceNio = newUnitPriceNio;
+        DifferenceNio = differenceNio;
     }
 
     public Guid Id { get; private set; }
@@ -117,11 +165,22 @@ public sealed class SaleExchangeLine
 
     public Guid NewVariantId { get; private set; }
 
+    public string NewProductName { get; private set; } = string.Empty;
+
     public string NewSizeName { get; private set; } = string.Empty;
 
     public string NewColorName { get; private set; } = string.Empty;
 
     public string NewBarcode { get; private set; } = string.Empty;
+
+    /// <summary>Descuento por pieza informado únicamente para calcular este cambio.</summary>
+    public decimal ReturnedDiscountPerUnitNio { get; private set; }
+
+    public decimal ReturnedCreditUnitNio { get; private set; }
+
+    public decimal NewUnitPriceNio { get; private set; }
+
+    public decimal DifferenceNio { get; private set; }
 }
 
 /// <summary>Plazo para cambios, contado en días calendario de Managua.</summary>

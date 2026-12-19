@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom'
 import { useEffect } from 'react'
 import type { CashSummary, Exchange, Sale, StoreSettings } from '../lib/apiTypes'
+import { cashDrawerBreakdown } from '../lib/cashDrawer'
 import { formatNio, formatUsd } from '../lib/money'
 import { diffText, reconciliationRows, visibleRows } from '../pos/reconcile'
 import { ReceiptBarcode } from './ReceiptBarcode'
@@ -46,7 +47,7 @@ export function Receipt({ sale, settings }: ReceiptProps) {
       {sale.channel !== 'Store' && <div className="receipt-row"><span>Canal</span><span>{channelNames[sale.channel]}</span></div>}
       {sale.shipping && (
         <div className="receipt-shipping">
-          <div className="receipt-bold">ENVÍO A:</div>
+          <div className="receipt-bold">{sale.shipping.kind === 'External' ? 'DELIVERY EXTERNO' : 'DELIVERY INTERNO'} A:</div>
           <div>{sale.shipping.destination}</div>
           {(sale.shipping.recipient || sale.shipping.phone) && <div>Recibe: {[sale.shipping.recipient, sale.shipping.phone].filter(Boolean).join(' · ')}</div>}
           {sale.shipping.carrier && <div>Lo lleva: {sale.shipping.carrier}</div>}
@@ -71,7 +72,7 @@ export function Receipt({ sale, settings }: ReceiptProps) {
           <span>−{formatNio(sale.discountNio)}</span>
         </div>
       )}
-      {sale.shipping && <div className="receipt-row"><span>Envío</span><span>{sale.shipping.costNio > 0 ? formatNio(sale.shipping.costNio) : 'Gratis'}</span></div>}
+      {sale.shipping && <div className="receipt-row"><span>{sale.shipping.kind === 'External' ? 'Delivery externo' : 'Delivery interno'}</span><span>{sale.shipping.costNio > 0 ? formatNio(sale.shipping.costNio) : 'Gratis'}</span></div>}
       <div className="receipt-row receipt-total"><span>TOTAL</span><span>{formatNio(sale.totalNio)}</span></div>
       <hr className="receipt-rule" />
       {sale.payments.map((payment, index) => (
@@ -119,7 +120,7 @@ export function PrintableReceipt({ sale, settings }: ReceiptProps) {
 
 type ExchangeSheetProps = { exchange: Exchange; settings: StoreSettings }
 
-/** Comprobante de cambio de talla o color (80 mm). No mueve dinero: la prenda nueva conserva el precio pagado. */
+/** Comprobante de cambio (80 mm), siempre vinculado al recibo original. */
 export function ExchangeSheet({ exchange, settings }: ExchangeSheetProps) {
   const units = exchange.lines.reduce((sum, line) => sum + line.quantity, 0)
   return (
@@ -138,12 +139,31 @@ export function ExchangeSheet({ exchange, settings }: ExchangeSheetProps) {
         <div className="receipt-line" key={`${line.returnedBarcode}-${line.newBarcode}-${index}`}>
           <div className="receipt-line-name">{line.quantity} × {line.productName}</div>
           <div className="receipt-row receipt-small"><span>Devuelve</span><span>{line.returnedSizeName} · {line.returnedColorName}</span></div>
-          <div className="receipt-row receipt-small"><span>Se lleva</span><span>{line.newSizeName} · {line.newColorName}</span></div>
+          <div className="receipt-row receipt-small"><span>Se lleva</span><span>{line.newProductName} · {line.newSizeName} · {line.newColorName}</span></div>
+          {exchange.kind === 'Product' && (
+            <>
+              <div className="receipt-row receipt-small"><span>Precio original</span><span>{formatNio(line.unitPrice)}</span></div>
+              {line.returnedDiscountPerUnitNio > 0 && <div className="receipt-row receipt-small"><span>Descuento informado</span><span>−{formatNio(line.returnedDiscountPerUnitNio)}</span></div>}
+              <div className="receipt-row receipt-small"><span>Valor reconocido</span><span>{formatNio(line.returnedCreditUnitNio)}</span></div>
+              <div className="receipt-row receipt-small"><span>Precio nuevo</span><span>{formatNio(line.newUnitPriceNio)}</span></div>
+            </>
+          )}
         </div>
       ))}
       <hr className="receipt-rule" />
       <div className="receipt-row receipt-bold"><span>Prendas cambiadas</span><span>{units}</span></div>
-      <div className="receipt-row"><span>Diferencia a pagar</span><span>{formatNio(0)}</span></div>
+      {exchange.kind === 'Product' ? (
+        <>
+          <div className="receipt-row"><span>Crédito reconocido</span><span>−{formatNio(exchange.returnedCreditNio)}</span></div>
+          <div className="receipt-row"><span>Producto nuevo</span><span>{formatNio(exchange.newTotalNio)}</span></div>
+          <div className="receipt-row receipt-total">
+            <span>{exchange.differenceNio > 0 ? 'DIFERENCIA PAGADA' : exchange.differenceNio < 0 ? 'DIFERENCIA DEVUELTA' : 'SIN DIFERENCIA'}</span>
+            <span>{formatNio(Math.abs(exchange.differenceNio))}</span>
+          </div>
+          {exchange.settlementMethod && <div className="receipt-row"><span>Medio</span><span>{exchange.settlementMethod === 'Cash' ? 'Efectivo' : exchange.settlementMethod === 'Transfer' ? `Transferencia${exchange.settlementBank ? ` · ${exchange.settlementBank}` : ''}` : 'Tarjeta'}</span></div>}
+          {exchange.settlementReference && <div className="receipt-row receipt-small"><span>Referencia</span><span>{exchange.settlementReference}</span></div>}
+        </>
+      ) : <div className="receipt-row"><span>Diferencia a pagar</span><span>{formatNio(0)}</span></div>}
       {exchange.note && <div className="receipt-center receipt-small">{exchange.note}</div>}
       <hr className="receipt-rule" />
       <div className="receipt-center receipt-small">Conserve este comprobante junto con su recibo.</div>
@@ -172,6 +192,7 @@ const reconSection = { Cash: 'ARQUEO DE EFECTIVO', Transfer: 'TRANSFERENCIAS (BA
 /** Resumen de cierre de caja para papel térmico de 80 mm. */
 export function CashSummarySheet({ summary, storeName }: CashSummaryProps) {
   const { session, totals } = summary
+  const drawer = cashDrawerBreakdown(summary)
   const rows = visibleRows(reconciliationRows(summary))
   const methods = ['Cash', 'Transfer', 'Card'] as const
   return (
@@ -188,10 +209,25 @@ export function CashSummarySheet({ summary, storeName }: CashSummaryProps) {
       <div className="receipt-row"><span>Anuladas</span><span>{totals.voidedCount} ({formatNio(totals.voidedTotalNio)})</span></div>
       <div className="receipt-row"><span>Venta bruta</span><span>{formatNio(totals.grossTotalNio)}</span></div>
       <div className="receipt-row"><span>Descuentos</span><span>−{formatNio(totals.discountTotalNio)}</span></div>
-      {(totals.shippingTotalNio ?? 0) > 0 && <div className="receipt-row"><span>Envíos ({totals.shippingCount ?? 0})</span><span>+{formatNio(totals.shippingTotalNio ?? 0)}</span></div>}
       <div className="receipt-row receipt-total"><span>TOTAL VENDIDO</span><span>{formatNio(totals.netTotalNio)}</span></div>
+      {(totals.shippingCount ?? 0) > 0 && (
+        <>
+          <hr className="receipt-rule" />
+          <div className="receipt-center"><strong>DELIVERY (SEPARADO DE VENTAS)</strong></div>
+          {(totals.internalDeliveryCount ?? 0) > 0 && <div className="receipt-row"><span>Interno ({totals.internalDeliveryCount})</span><span>{formatNio(totals.internalDeliveryTotalNio ?? 0)}</span></div>}
+          {(totals.externalDeliveryCount ?? 0) > 0 && <div className="receipt-row"><span>Externo ({totals.externalDeliveryCount})</span><span>{formatNio(totals.externalDeliveryTotalNio ?? 0)}</span></div>}
+          <div className="receipt-row receipt-total"><span>TOTAL DELIVERY</span><span>{formatNio(totals.shippingTotalNio ?? 0)}</span></div>
+        </>
+      )}
+      {(totals.productExchangeCount ?? 0) > 0 && (
+        <>
+          <div className="receipt-row"><span>Diferencias cobradas ({totals.productExchangeCount})</span><span>+{formatNio(totals.exchangeChargesNio ?? 0)}</span></div>
+          {(totals.exchangeRefundsNio ?? 0) > 0 && <div className="receipt-row"><span>Diferencias devueltas</span><span>−{formatNio(totals.exchangeRefundsNio ?? 0)}</span></div>}
+          <div className="receipt-row receipt-total"><span>INGRESO NETO CON CAMBIOS</span><span>{formatNio(totals.netTotalNio + (totals.exchangeNetNio ?? 0))}</span></div>
+        </>
+      )}
       <hr className="receipt-rule" />
-      <div className="receipt-center"><strong>VENDIDO POR METODO</strong></div>
+      <div className="receipt-center"><strong>RECIBIDO POR METODO</strong></div>
       <div className="receipt-row receipt-bold"><span>Efectivo (neto)</span><span>{formatNio(totals.cashTotalNio)}</span></div>
       <div className="receipt-row receipt-small receipt-ind"><span>Recibido C$</span><span>{formatNio(totals.cashNioTendered)}</span></div>
       {totals.cashUsdTendered > 0 && <div className="receipt-row receipt-small receipt-ind"><span>Recibido US$</span><span>{formatUsd(totals.cashUsdTendered)}</span></div>}
@@ -207,6 +243,12 @@ export function CashSummarySheet({ summary, storeName }: CashSummaryProps) {
       <div className="receipt-row receipt-bold"><span>Tarjeta (POS)</span><span>{formatNio(totals.cardTotalNio)}</span></div>
       {totals.cardNioTendered > 0 && <div className="receipt-row receipt-small receipt-ind"><span>En C$</span><span>{formatNio(totals.cardNioTendered)}</span></div>}
       {totals.cardUsdTendered > 0 && <div className="receipt-row receipt-small receipt-ind"><span>En US$</span><span>{formatUsd(totals.cardUsdTendered)}</span></div>}
+      <hr className="receipt-rule" />
+      <div className="receipt-center"><strong>CUADRE DE EFECTIVO</strong></div>
+      <div className="receipt-row"><span>Ingreso apertura (fondo)</span><span>{formatNio(drawer.openingNio)} / {formatUsd(drawer.openingUsd)}</span></div>
+      <div className="receipt-row"><span>Movimiento del turno</span><span>{formatNio(drawer.movementNio)} / {formatUsd(drawer.movementUsd)}</span></div>
+      <div className="receipt-row receipt-total"><span>ESPERADO EN GAVETA</span><span>{formatNio(drawer.expectedNio)} / {formatUsd(drawer.expectedUsd)}</span></div>
+      <div className="receipt-center receipt-small">El fondo de apertura no está incluido en total vendido.</div>
       <hr className="receipt-rule" />
       <div className="receipt-center"><strong>CONCILIACION</strong></div>
       {methods.map((method) => {

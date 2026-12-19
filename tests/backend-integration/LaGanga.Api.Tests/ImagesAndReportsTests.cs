@@ -134,7 +134,7 @@ public sealed class ImagesAndReportsTests(CatalogApiFixture fixture) : IClassFix
             payments = new[] { new { method = "Transfer", currency = "NIO", amount = 980m, exchangeRate = (decimal?)null, bank = "BAC", reference = "123" } },
             note = (string?)null,
             customerName = "  María Pérez  ",
-            shipping = new { costNio = 80m, destination = "  Masaya, frente al parque central  ", recipient = "María Pérez", phone = "8888-0000", carrier = "Delivery Juan" },
+            shipping = new { costNio = 80m, destination = "  Masaya, frente al parque central  ", recipient = "María Pérez", phone = "8888-0000", carrier = "Delivery Juan", kind = "External" },
         }, HttpStatusCode.Created);
         // Subtotal 1000 − descuento 100 (solo sobre la ropa) + envío 80.
         Assert.Equal(980m, sale.GetProperty("sale").GetProperty("totalNio").GetDecimal());
@@ -145,6 +145,7 @@ public sealed class ImagesAndReportsTests(CatalogApiFixture fixture) : IClassFix
         Assert.Equal("Masaya, frente al parque central", shipping.GetProperty("destination").GetString());
         Assert.Equal("8888-0000", shipping.GetProperty("phone").GetString());
         Assert.Equal("Delivery Juan", shipping.GetProperty("carrier").GetString());
+        Assert.Equal("External", shipping.GetProperty("kind").GetString());
 
         // Un envío sin destino no se acepta.
         using (var noDestination = ApiTestHelpers.Build(HttpMethod.Post, "/api/v1/pos/sales", csrf, new
@@ -174,6 +175,7 @@ public sealed class ImagesAndReportsTests(CatalogApiFixture fixture) : IClassFix
         var day = Assert.Single(days.EnumerateArray());
         Assert.Equal(salesDay, day.GetProperty("date").GetString());
         Assert.True(day.GetProperty("count").GetInt32() >= 1);
+        Assert.Equal(900m, day.GetProperty("totalNio").GetDecimal());
         using (var rangeTooLong = ApiTestHelpers.Build(HttpMethod.Get, $"/api/v1/cash/registers/{registerId}/sales?from=2026-01-01&to=2026-06-30", csrf, null))
         {
             Assert.Equal(HttpStatusCode.BadRequest, (await seller.SendAsync(rangeTooLong)).StatusCode);
@@ -182,6 +184,11 @@ public sealed class ImagesAndReportsTests(CatalogApiFixture fixture) : IClassFix
         var summaryTotals = await GetAsync(seller, $"/api/v1/cash/sessions/{sessionId}/summary");
         Assert.Equal(1, summaryTotals.GetProperty("totals").GetProperty("shippingCount").GetInt32());
         Assert.Equal(80m, summaryTotals.GetProperty("totals").GetProperty("shippingTotalNio").GetDecimal());
+        Assert.Equal(900m, summaryTotals.GetProperty("totals").GetProperty("netTotalNio").GetDecimal());
+        Assert.Equal(0, summaryTotals.GetProperty("totals").GetProperty("internalDeliveryCount").GetInt32());
+        Assert.Equal(1, summaryTotals.GetProperty("totals").GetProperty("externalDeliveryCount").GetInt32());
+        Assert.Equal(80m, summaryTotals.GetProperty("totals").GetProperty("externalDeliveryTotalNio").GetDecimal());
+        Assert.Equal(980m, summaryTotals.GetProperty("totals").GetProperty("transferTotalNio").GetDecimal());
 
         var today = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-6)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var salesFile = await DownloadAsync(fixture.Admin, $"/api/v1/reports/sales?from={today}&to={today}");

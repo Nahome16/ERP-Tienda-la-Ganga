@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ExchangeLookup, ExchangeableLine } from '../lib/apiTypes'
-import { buildExchangeRequest, choiceError, exchangeOptions, normalizeReceiptNumber, windowText } from './exchange'
+import type { ExchangeLookup, ExchangeableLine, PosVariant } from '../lib/apiTypes'
+import { buildExchangeRequest, buildProductExchangeRequest, choiceError, exchangeOptions, normalizeReceiptNumber, productExchangeAmounts, windowText } from './exchange'
 
 function line(overrides: Partial<ExchangeableLine> = {}): ExchangeableLine {
   return {
@@ -83,5 +83,47 @@ describe('windowText', () => {
     expect(windowText({ daysSinceSale: 0, windowDays: 4 })).toBe('Compra de hoy · plazo de 4 días')
     expect(windowText({ daysSinceSale: 1, windowDays: 1 })).toBe('Compra de ayer · plazo de 1 día')
     expect(windowText({ daysSinceSale: 3, windowDays: 4 })).toBe('Compra de hace 3 días · plazo de 4 días')
+  })
+})
+
+const target: PosVariant = {
+  variantId: 'new-v', productId: 'new-p', productName: 'Vestido', categoryName: 'Vestidos', brandName: 'Lulu',
+  sizeName: 'M', colorName: 'Rojo', colorHex: null, barcode: '200', price: 700, stock: 2, imageUrl: null,
+}
+
+describe('cambio por otro producto', () => {
+  it('calcula el crédito con el descuento informado y solo la diferencia', () => {
+    expect(productExchangeAmounts(line({ unitPrice: 550 }), { ...target, price: 450 }, 20)).toEqual({
+      returnedCreditNio: 530, newTotalNio: 450, differenceNio: -80,
+    })
+  })
+
+  it('arma la solicitud vinculada a la factura original', () => {
+    const result = buildProductExchangeRequest(lookup(), [target], {
+      saleLineId: 'line-1', newVariantId: 'new-v', discountPerUnitNio: 0,
+      settlementMethod: 'Cash', settlementBank: null, settlementReference: null,
+    }, { clientExchangeId: 'x-1', cashSessionId: 'cash-1', note: 'No le gustó el estilo' })
+    expect(result.request).toEqual({
+      clientExchangeId: 'x-1', saleId: 'sale-1', cashSessionId: 'cash-1', kind: 'Product',
+      note: 'No le gustó el estilo', settlementMethod: 'Cash', settlementBank: null, settlementReference: null,
+      items: [{ saleLineId: 'line-1', quantity: 1, newVariantId: 'new-v', returnedDiscountPerUnitNio: 0 }],
+    })
+  })
+
+  it('no permite usar el flujo de otro producto para otra talla del mismo producto', () => {
+    const sameProduct = { ...target, productId: 'p-1' }
+    const result = buildProductExchangeRequest(lookup(), [sameProduct], {
+      saleLineId: 'line-1', newVariantId: 'new-v', discountPerUnitNio: 0,
+      settlementMethod: 'Cash', settlementBank: null, settlementReference: null,
+    }, { clientExchangeId: 'x-1', cashSessionId: 'cash-1', note: '' })
+    expect(result.error).toMatch(/mismo producto/)
+  })
+
+  it('pide el banco cuando la diferencia se liquida por transferencia', () => {
+    const result = buildProductExchangeRequest(lookup(), [target], {
+      saleLineId: 'line-1', newVariantId: 'new-v', discountPerUnitNio: 0,
+      settlementMethod: 'Transfer', settlementBank: null, settlementReference: null,
+    }, { clientExchangeId: 'x-1', cashSessionId: 'cash-1', note: '' })
+    expect(result.error).toMatch(/banco/)
   })
 })

@@ -75,6 +75,13 @@ export function TenderedBreakdown({ totals }: { totals: CashTotals }) {
       <UsdRow label="Transferencia en US$" usd={totals.transferUsdTendered} equivalent={totals.transferUsdEquivalentNio} />
       <Row label="Tarjeta (POS) en C$">{formatNio(totals.cardNioTendered)}</Row>
       <UsdRow label="Tarjeta (POS) en US$" usd={totals.cardUsdTendered} equivalent={totals.cardUsdEquivalentNio} />
+      {(totals.productExchangeCount ?? 0) > 0 && (
+        <>
+          <Row label="Cambios: efectivo neto">{formatNio(totals.exchangeCashNetNio ?? 0)}</Row>
+          <Row label="Cambios: transferencia neta">{formatNio(totals.exchangeTransferNetNio ?? 0)}</Row>
+          <Row label="Cambios: tarjeta neta">{formatNio(totals.exchangeCardNetNio ?? 0)}</Row>
+        </>
+      )}
     </div>
   )
 }
@@ -87,8 +94,22 @@ export function TotalsList({ totals }: { totals: CashTotals }) {
       <Row label="Por revisar">{totals.reviewCount > 0 ? <span className="adm-neg">{totals.reviewCount}</span> : 0}</Row>
       <Row label="Total bruto">{formatNio(totals.grossTotalNio)}</Row>
       <Row label="Descuentos">−{formatNio(totals.discountTotalNio)}</Row>
-      {(totals.shippingTotalNio ?? 0) > 0 && <Row label={`Envíos cobrados (${totals.shippingCount ?? 0})`}>+{formatNio(totals.shippingTotalNio ?? 0)}</Row>}
       <Row label="Total vendido" strong>{formatNio(totals.netTotalNio)}</Row>
+      {(totals.shippingCount ?? 0) > 0 && (
+        <>
+          <Row label={`Delivery interno (${totals.internalDeliveryCount ?? 0})`}>{formatNio(totals.internalDeliveryTotalNio ?? 0)}</Row>
+          {(totals.externalDeliveryCount ?? 0) > 0 && <Row label={`Delivery externo (${totals.externalDeliveryCount})`}>{formatNio(totals.externalDeliveryTotalNio ?? 0)}</Row>}
+          <Row label={`Total delivery (${totals.shippingCount})`} strong>{formatNio(totals.shippingTotalNio ?? 0)}</Row>
+        </>
+      )}
+      {(totals.productExchangeCount ?? 0) > 0 && (
+        <>
+          <Row label={`Diferencias cobradas (${totals.productExchangeCount ?? 0})`}>+{formatNio(totals.exchangeChargesNio ?? 0)}</Row>
+          <Row label="Diferencias devueltas">−{formatNio(totals.exchangeRefundsNio ?? 0)}</Row>
+          <Row label="Neto de cambios">{formatNio(totals.exchangeNetNio ?? 0)}</Row>
+          <Row label="Ventas + diferencias" strong>{formatNio(totals.netTotalNio + (totals.exchangeNetNio ?? 0))}</Row>
+        </>
+      )}
       <Row label="Efectivo (neto, en C$)">{formatNio(totals.cashTotalNio)}</Row>
       <Row label="Transferencia (en C$)">{formatNio(totals.transferTotalNio)}</Row>
       <Row label="POS / Tarjeta (en C$)">{formatNio(totals.cardTotalNio)}</Row>

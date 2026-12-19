@@ -87,13 +87,14 @@ describe('venta local', () => {
     }
     const request = buildSaleRequest({
       ...base,
-      shipping: { costNio: 80, destination: '  Masaya, frente al parque  ', recipient: ' ', phone: '8888-0000', carrier: null },
+      shipping: { costNio: 80, destination: '  Masaya, frente al parque  ', recipient: ' ', phone: '8888-0000', carrier: null, kind: 'External' },
     })
-    expect(request.shipping).toEqual({ costNio: 80, destination: 'Masaya, frente al parque', recipient: null, phone: '8888-0000', carrier: null })
+    expect(request.shipping).toEqual({ costNio: 80, destination: 'Masaya, frente al parque', recipient: null, phone: '8888-0000', carrier: null, kind: 'External' })
     const sale = buildLocalSale(request, lines, { session: { registerName: 'Caja 1' }, sellerName: 'Ana', settings: { usdRate: 36.7 } })
     expect(sale.totalNio).toBe(680)
     expect(sale.changeNio).toBe(0)
     expect(sale.shipping?.destination).toBe('Masaya, frente al parque')
+    expect(sale.shipping?.kind).toBe('External')
 
     const noDestination = buildSaleRequest({ ...base, shipping: { costNio: 80, destination: '  ', recipient: null, phone: null, carrier: null } })
     expect(noDestination.shipping).toBeNull()

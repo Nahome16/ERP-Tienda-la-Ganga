@@ -18,6 +18,7 @@ export function ShippingModal({ initial, onSave, onRemove, onCancel }: ShippingM
   const [recipient, setRecipient] = useState(initial?.recipient ?? '')
   const [phone, setPhone] = useState(initial?.phone ?? '')
   const [carrier, setCarrier] = useState(initial?.carrier ?? '')
+  const [kind, setKind] = useState<'Internal' | 'External'>(initial?.kind === 'External' ? 'External' : 'Internal')
   const [error, setError] = useState<string | null>(null)
   const costNio = cost.trim() === '' ? 0 : parseAmount(cost)
 
@@ -41,6 +42,7 @@ export function ShippingModal({ initial, onSave, onRemove, onCancel }: ShippingM
       recipient: recipient.trim() || null,
       phone: phone.trim() || null,
       carrier: carrier.trim() || null,
+      kind,
     })
   }
 
@@ -61,6 +63,14 @@ export function ShippingModal({ initial, onSave, onRemove, onCancel }: ShippingM
       )}
     >
       <form id="pv-shipping-form" className="pv-form pv-shipping-form" onSubmit={submit}>
+        <fieldset className="pv-shipping-kind">
+          <legend>Tipo de delivery</legend>
+          <div className="pv-seg">
+            <button type="button" className={kind === 'Internal' ? 'is-active' : undefined} onClick={() => setKind('Internal')}>Delivery interno</button>
+            <button type="button" className={kind === 'External' ? 'is-active' : undefined} onClick={() => setKind('External')}>Delivery externo</button>
+          </div>
+          <small>{kind === 'External' ? 'Servicio realizado por una persona o empresa externa.' : 'Servicio realizado por el delivery propio de la tienda.'}</small>
+        </fieldset>
         <label>Costo del envío (C$)
           <input
             data-autofocus inputMode="decimal" autoComplete="off" placeholder="0" value={cost}
@@ -84,7 +94,7 @@ export function ShippingModal({ initial, onSave, onRemove, onCancel }: ShippingM
         <label>Lo lleva
           <input maxLength={120} autoComplete="off" placeholder="Repartidor o empresa (opcional)" value={carrier} onChange={(event) => setCarrier(event.target.value)} />
         </label>
-        <p className="pv-note">El costo se suma al total de la venta y todo sale impreso en el recibo. El descuento no se aplica al envío.</p>
+        <p className="pv-note">El delivery se cobra en la factura, pero se registra separado de las ventas del día. El descuento no se aplica al delivery.</p>
         {error && <p className="pv-error" role="alert">{error}</p>}
       </form>
     </Modal>

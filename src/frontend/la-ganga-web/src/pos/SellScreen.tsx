@@ -622,7 +622,7 @@ export function SellScreen({ user, session, engine, engineState, soundEnabled, o
               <div className="pv-shipping">
                 <Truck size={18} strokeWidth={1.75} aria-hidden="true" />
                 <span className="pv-shipping-text">
-                  <strong>Envío · {formatNio(shipping.costNio)}</strong>
+                  <strong>{shipping.kind === 'External' ? 'Delivery externo' : 'Delivery interno'} · {formatNio(shipping.costNio)}</strong>
                   <span>{[shipping.destination, shipping.recipient, shipping.phone].filter(Boolean).join(' · ')}</span>
                 </span>
                 <button type="button" className="pv-icon-button" aria-label="Editar el envío" title="Editar el envío" onClick={() => setModal({ kind: 'shipping' })}><Pencil size={16} strokeWidth={1.75} aria-hidden="true" /></button>
@@ -637,7 +637,7 @@ export function SellScreen({ user, session, engine, engineState, soundEnabled, o
           <dl className="pv-totals">
             <div><dt>Subtotal</dt><dd>{formatNio(totals.subtotalNio)}</dd></div>
             <div><dt>Descuento {discountPercentLabel}</dt><dd>{totals.discountNio > 0 ? `−${formatNio(totals.discountNio)}` : '—'}</dd></div>
-            {shipping && <div><dt>Envío</dt><dd>{totals.shippingNio > 0 ? `+${formatNio(totals.shippingNio)}` : 'Gratis'}</dd></div>}
+            {shipping && <div><dt>{shipping.kind === 'External' ? 'Delivery externo' : 'Delivery interno'}</dt><dd>{totals.shippingNio > 0 ? `+${formatNio(totals.shippingNio)}` : 'Gratis'}</dd></div>}
             <div className="pv-grand"><dt>Total</dt><dd data-testid="cart-total">{formatNio(totals.totalNio)}</dd></div>
           </dl>
 

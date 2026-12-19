@@ -162,7 +162,7 @@ public sealed class SalesService : ISalesService
         var shippingNio = request.Shipping is null ? 0m : Money.Round(request.Shipping.CostNio);
         if (request.Shipping is { } shipping)
         {
-            sale.SetShipping(shippingNio, shipping.Destination!, shipping.Recipient, shipping.Phone, shipping.Carrier);
+            sale.SetShipping(shippingNio, shipping.Destination!, shipping.Recipient, shipping.Phone, shipping.Carrier, shipping.Kind);
         }
 
         var total = Money.Round(subtotal - discountNio + shippingNio);
@@ -442,11 +442,11 @@ public sealed class SalesService : ISalesService
         var rows = await dbContext.Sales.AsNoTracking()
             .Where(sale => sale.CashSession.RegisterId == registerId && sale.Status == SaleStatus.Confirmed
                 && sale.CreatedAtUtc >= start && sale.CreatedAtUtc < end)
-            .Select(sale => new { sale.CreatedAtUtc, sale.TotalNio })
+            .Select(sale => new { sale.CreatedAtUtc, MerchandiseTotalNio = sale.TotalNio - sale.ShippingNio })
             .ToListAsync(cancellationToken);
         IReadOnlyList<SalesDayDto> days = rows
             .GroupBy(row => BusinessTime.ToBusinessDate(row.CreatedAtUtc))
-            .Select(group => new SalesDayDto(group.Key, group.Count(), group.Sum(row => row.TotalNio)))
+            .Select(group => new SalesDayDto(group.Key, group.Count(), group.Sum(row => row.MerchandiseTotalNio)))
             .OrderBy(day => day.Date)
             .ToList();
         return Result.Ok(days);
@@ -747,6 +747,11 @@ public sealed class SalesService : ISalesService
 
         if (request.Shipping is { } shipping)
         {
+            if (!Enum.IsDefined(shipping.Kind))
+            {
+                return Bad("Elegí un tipo de delivery válido.", "shipping.kind");
+            }
+
             if (shipping.CostNio is < 0 or > 100_000)
             {
                 return Bad("El costo del envío debe estar entre C$ 0 y C$ 100,000.", "shipping.costNio");
@@ -1015,7 +1020,7 @@ public sealed class SalesService : ISalesService
                 payment.Id, payment.Method, payment.Currency, payment.Amount, payment.ExchangeRate, payment.AmountNio, payment.Bank, payment.Reference)).ToArray(),
             sale.CustomerName,
             sale.ShippingDestination is { } destination
-                ? new ShippingDto(sale.ShippingNio, destination, sale.ShippingRecipient, sale.ShippingPhone, sale.ShippingCarrier)
+                ? new ShippingDto(sale.ShippingNio, destination, sale.ShippingRecipient, sale.ShippingPhone, sale.ShippingCarrier, sale.DeliveryKind)
                 : null))
             .ToArray();
     }

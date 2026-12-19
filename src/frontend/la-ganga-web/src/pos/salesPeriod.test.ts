@@ -45,7 +45,7 @@ describe('buscar y resumir ventas', () => {
   const sales = [
     sale({ number: 'V-000123', totalNio: 650, customerName: 'María Pérez', lines: [{ variantId: 'v', productName: 'Camisa Oxford', sizeName: 'M', colorName: 'Azul', quantity: 1, unitPrice: 650, lineTotalNio: 650 }] as Sale['lines'],
       payments: [{ id: null, method: 'Cash', currency: 'NIO', amount: 700, exchangeRate: null, amountNio: 700, bank: null, reference: null }], changeNio: 50 }),
-    sale({ number: 'V-000124', totalNio: 1280, channel: 'WhatsApp', shipping: { costNio: 80, destination: 'Masaya', recipient: null, phone: null, carrier: null },
+    sale({ number: 'V-000124', totalNio: 1280, channel: 'WhatsApp', shipping: { costNio: 80, destination: 'Masaya', recipient: null, phone: null, carrier: null, kind: 'External' },
       lines: [{ variantId: 'w', productName: 'Pantalón Jean', sizeName: '32', colorName: 'Azul', quantity: 2, unitPrice: 600, lineTotalNio: 1200 }] as Sale['lines'],
       payments: [{ id: null, method: 'Transfer', currency: 'NIO', amount: 1280, exchangeRate: null, amountNio: 1280, bank: 'BAC', reference: null }] }),
     sale({ number: 'V-000125', totalNio: 300, status: 'Voided' }),
@@ -65,12 +65,15 @@ describe('buscar y resumir ventas', () => {
   it('resume sin contar las anuladas y descontando el vuelto del efectivo', () => {
     const summary = summarizeSales(sales)
     expect(summary.count).toBe(2)
-    expect(summary.totalNio).toBe(1930)
+    expect(summary.totalNio).toBe(1850)
     expect(summary.units).toBe(3)
     expect(summary.byMethod).toEqual({ Cash: 650, Card: 0, Transfer: 1280 })
-    expect(summary.byChannel.WhatsApp).toEqual({ count: 1, totalNio: 1280 })
+    expect(summary.byChannel.WhatsApp).toEqual({ count: 1, totalNio: 1200 })
     expect(summary.shippingCount).toBe(1)
     expect(summary.shippingNio).toBe(80)
+    expect(summary.internalDeliveryCount).toBe(0)
+    expect(summary.externalDeliveryCount).toBe(1)
+    expect(summary.externalDeliveryNio).toBe(80)
     expect(summary.voidedCount).toBe(1)
     expect(summary.voidedNio).toBe(300)
   })

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatNio, formatUsd } from '../lib/money'
+import { cashDrawerBreakdown, consolidatedCashDrawerBreakdown } from '../lib/cashDrawer'
 import {
   buildCloseRequest, diffText, diffTone, liveRows, parseOptionalAmount, visibleRows, type CloseInputs, type Expected,
 } from './reconcile'
@@ -59,5 +60,38 @@ describe('liveRows y visibleRows', () => {
     // Si se verificó una moneda sin movimiento (≠ 0), aparece para mostrar la diferencia
     const withCard = liveRows(expected, { cashNio: 1000, cashUsd: 0, transferNio: null, transferUsd: null, cardNio: 50, cardUsd: null })
     expect(visibleRows(withCard).some((row) => row.method === 'Card' && row.difference === 50)).toBe(true)
+  })
+})
+
+describe('fondo de apertura', () => {
+  it('lo separa del movimiento del turno sin convertirlo en venta', () => {
+    const session = { openingFloatNio: 500, openingFloatUsd: 20 }
+    expect(cashDrawerBreakdown({ session, expectedCashNio: 1566, expectedCashUsd: 40 })).toEqual({
+      openingNio: 500,
+      openingUsd: 20,
+      movementNio: 1066,
+      movementUsd: 20,
+      expectedNio: 1566,
+      expectedUsd: 40,
+    })
+  })
+
+  it('suma los fondos por caja en el consolidado', () => {
+    const data = {
+      sessions: [
+        { session: { openingFloatNio: 500, openingFloatUsd: 10 } },
+        { session: { openingFloatNio: 300, openingFloatUsd: 5 } },
+      ],
+      expectedCashNio: 2300,
+      expectedCashUsd: 25,
+    }
+    expect(consolidatedCashDrawerBreakdown(data)).toEqual({
+      openingNio: 800,
+      openingUsd: 15,
+      movementNio: 1500,
+      movementUsd: 10,
+      expectedNio: 2300,
+      expectedUsd: 25,
+    })
   })
 })

@@ -219,11 +219,16 @@ public sealed class CashService(
         var sales = (await LoadSalesAsync(sessions.Select(session => session.Id).ToArray(), cancellationToken))
             .Where(sale => IsInBusinessDay(sale, start, end) && IncludedAtClose(sale, sessionById[sale.CashSessionId]))
             .ToArray();
+        var exchanges = (await LoadExchangesAsync(sessions.Select(session => session.Id).ToArray(), cancellationToken))
+            .Where(exchange => IsInBusinessDay(exchange, start, end)
+                && exchange.CashSessionId is { } sessionId
+                && IncludedAtClose(exchange, sessionById[sessionId]))
+            .ToArray();
         var open = summaries.Count(summary => summary.Session.ClosedAtUtc is null);
         return new CashConsolidatedDto(
             businessDate,
             summaries,
-            ComputeTotals(sales, sale => WasVoidedAfterClose(sale, sessionById[sale.CashSessionId])),
+            ComputeTotals(sales, sale => WasVoidedAfterClose(sale, sessionById[sale.CashSessionId]), exchanges),
             summaries.Sum(summary => summary.ExpectedCashNio),
             summaries.Sum(summary => summary.ExpectedCashUsd),
             open > 0 ? null : summaries.Sum(summary => summary.Session.CountedCashNio ?? 0),
@@ -250,12 +255,27 @@ public sealed class CashService(
         return summaries.Sum(summary => selector(summary)!.Value);
     }
 
-    internal static CashTotalsDto ComputeTotals(IReadOnlyCollection<Sale> sales, Func<Sale, bool>? treatAsConfirmed = null)
+    internal static CashTotalsDto ComputeTotals(
+        IReadOnlyCollection<Sale> sales,
+        Func<Sale, bool>? treatAsConfirmed = null,
+        IReadOnlyCollection<SaleExchange>? exchanges = null)
     {
         bool IsConfirmed(Sale sale) => sale.Status == SaleStatus.Confirmed || (treatAsConfirmed?.Invoke(sale) ?? false);
         var confirmed = sales.Where(IsConfirmed).ToArray();
         var voided = sales.Where(sale => sale.Status == SaleStatus.Voided && !IsConfirmed(sale)).ToArray();
         var payments = confirmed.SelectMany(sale => sale.Payments).ToArray();
+        var productExchanges = (exchanges ?? []).Where(exchange => exchange.Kind == SaleExchangeKind.Product).ToArray();
+        var deliveries = confirmed.Where(sale => sale.ShippingDestination != null).ToArray();
+        var internalDeliveries = deliveries.Where(sale => sale.DeliveryKind == DeliveryKind.Internal).ToArray();
+        var externalDeliveries = deliveries.Where(sale => sale.DeliveryKind == DeliveryKind.External).ToArray();
+        var exchangeCharges = productExchanges.Where(exchange => exchange.DifferenceNio > 0).Sum(exchange => exchange.DifferenceNio);
+        var exchangeRefunds = -productExchanges.Where(exchange => exchange.DifferenceNio < 0).Sum(exchange => exchange.DifferenceNio);
+        decimal ExchangeNet(PaymentMethod method) => productExchanges
+            .Where(exchange => exchange.SettlementMethod == method)
+            .Sum(exchange => exchange.DifferenceNio);
+        var exchangeCashNet = ExchangeNet(PaymentMethod.Cash);
+        var exchangeTransferNet = ExchangeNet(PaymentMethod.Transfer);
+        var exchangeCardNet = ExchangeNet(PaymentMethod.Card);
 
         var cashNio = payments.Where(p => p is { Method: PaymentMethod.Cash, Currency: Currency.NIO }).Sum(p => p.Amount);
         var cashUsd = payments.Where(p => p is { Method: PaymentMethod.Cash, Currency: Currency.USD }).Sum(p => p.Amount);
@@ -267,15 +287,29 @@ public sealed class CashService(
         decimal Equivalent(PaymentMethod method, Currency currency) =>
             payments.Where(p => p.Method == method && p.Currency == currency).Sum(p => p.AmountNio);
 
-        var banks = payments.Where(p => p.Method == PaymentMethod.Transfer)
-            .GroupBy(p => string.IsNullOrWhiteSpace(p.Bank) ? PendingTransferBank : p.Bank!, StringComparer.OrdinalIgnoreCase)
+        var bankMovements = payments.Where(p => p.Method == PaymentMethod.Transfer)
+            .Select(payment => new
+            {
+                Bank = string.IsNullOrWhiteSpace(payment.Bank) ? PendingTransferBank : payment.Bank!,
+                TotalNio = payment.AmountNio,
+                TotalUsd = payment.Currency == Currency.USD ? payment.Amount : 0,
+            })
+            .Concat(productExchanges.Where(exchange => exchange.SettlementMethod == PaymentMethod.Transfer)
+                .Select(exchange => new
+                {
+                    Bank = string.IsNullOrWhiteSpace(exchange.SettlementBank) ? PendingTransferBank : exchange.SettlementBank!,
+                    TotalNio = exchange.DifferenceNio,
+                    TotalUsd = 0m,
+                }));
+        var banks = bankMovements
+            .GroupBy(row => row.Bank, StringComparer.OrdinalIgnoreCase)
             .Select(group => new BankTotalDto(
                 group.Key,
-                group.Sum(p => p.AmountNio),
-                group.Where(p => p.Currency == Currency.USD).Sum(p => p.Amount)))
+                group.Sum(row => row.TotalNio),
+                group.Sum(row => row.TotalUsd)))
             .OrderByDescending(bank => bank.TotalNio).ToArray();
         var channels = confirmed.GroupBy(sale => sale.Channel)
-            .Select(group => new ChannelTotalDto(group.Key, group.Count(), group.Sum(sale => sale.TotalNio)))
+            .Select(group => new ChannelTotalDto(group.Key, group.Count(), group.Sum(sale => sale.TotalNio - sale.ShippingNio)))
             .OrderBy(channel => channel.Channel).ToArray();
 
         return new CashTotalsDto(
@@ -285,14 +319,14 @@ public sealed class CashService(
             confirmed.Count(sale => sale.RequiresReview),
             confirmed.Sum(sale => sale.SubtotalNio),
             confirmed.Sum(sale => sale.DiscountNio),
-            confirmed.Sum(sale => sale.TotalNio),
+            confirmed.Sum(sale => sale.TotalNio - sale.ShippingNio),
             cashNio,
             cashUsd,
             cashUsdEquivalent,
             change,
-            cashNio + cashUsdEquivalent - change,
-            payments.Where(p => p.Method == PaymentMethod.Transfer).Sum(p => p.AmountNio),
-            payments.Where(p => p.Method == PaymentMethod.Card).Sum(p => p.AmountNio),
+            cashNio + cashUsdEquivalent - change + exchangeCashNet,
+            payments.Where(p => p.Method == PaymentMethod.Transfer).Sum(p => p.AmountNio) + exchangeTransferNet,
+            payments.Where(p => p.Method == PaymentMethod.Card).Sum(p => p.AmountNio) + exchangeCardNet,
             Tendered(PaymentMethod.Transfer, Currency.NIO),
             Tendered(PaymentMethod.Transfer, Currency.USD),
             Equivalent(PaymentMethod.Transfer, Currency.USD),
@@ -301,13 +335,29 @@ public sealed class CashService(
             Equivalent(PaymentMethod.Card, Currency.USD),
             banks,
             channels,
-            confirmed.Count(sale => sale.ShippingDestination != null),
-            confirmed.Sum(sale => sale.ShippingNio));
+            deliveries.Length,
+            deliveries.Sum(sale => sale.ShippingNio),
+            internalDeliveries.Length,
+            internalDeliveries.Sum(sale => sale.ShippingNio),
+            externalDeliveries.Length,
+            externalDeliveries.Sum(sale => sale.ShippingNio),
+            productExchanges.Length,
+            exchangeCharges,
+            exchangeRefunds,
+            exchangeCharges - exchangeRefunds,
+            exchangeCashNet,
+            exchangeTransferNet,
+            exchangeCardNet);
     }
 
     private async Task<IReadOnlyList<Sale>> LoadSalesAsync(Guid[] sessionIds, CancellationToken cancellationToken) =>
         await dbContext.Sales.AsNoTracking().Include(sale => sale.Payments)
             .Where(sale => sessionIds.Contains(sale.CashSessionId)).ToListAsync(cancellationToken);
+
+    private async Task<IReadOnlyList<SaleExchange>> LoadExchangesAsync(Guid[] sessionIds, CancellationToken cancellationToken) =>
+        await dbContext.SaleExchanges.AsNoTracking()
+            .Where(exchange => exchange.CashSessionId != null && sessionIds.Contains(exchange.CashSessionId.Value))
+            .ToListAsync(cancellationToken);
 
     private async Task<IReadOnlyList<CashSummaryDto>> SummarizeAsync(
         IReadOnlyList<CashSession> sessions,
@@ -315,7 +365,10 @@ public sealed class CashService(
     {
         var dtos = await MapSessionsAsync(sessions, cancellationToken);
         var sales = await LoadSalesAsync(sessions.Select(session => session.Id).ToArray(), cancellationToken);
+        var exchanges = await LoadExchangesAsync(sessions.Select(session => session.Id).ToArray(), cancellationToken);
         var bySession = sales.ToLookup(sale => sale.CashSessionId);
+        var exchangesBySession = exchanges.Where(exchange => exchange.CashSessionId is not null)
+            .ToLookup(exchange => exchange.CashSessionId!.Value);
         return sessions.Select((session, index) =>
         {
             // Un cierre es una fotografía inmutable. Una venta offline recibida
@@ -325,8 +378,11 @@ public sealed class CashService(
                 bySession[session.Id]
                     .Where(sale => IsInBusinessDay(sale, start, end) && IncludedAtClose(sale, session))
                     .ToArray(),
-                sale => WasVoidedAfterClose(sale, session));
-            var expectedNio = session.OpeningFloatNio + totals.CashNioTendered - totals.ChangeGivenNio;
+                sale => WasVoidedAfterClose(sale, session),
+                exchangesBySession[session.Id]
+                    .Where(exchange => IsInBusinessDay(exchange, start, end) && IncludedAtClose(exchange, session))
+                    .ToArray());
+            var expectedNio = session.OpeningFloatNio + totals.CashNioTendered - totals.ChangeGivenNio + totals.ExchangeCashNetNio;
             var expectedUsd = session.OpeningFloatUsd + totals.CashUsdTendered;
             return new CashSummaryDto(
                 dtos[index],
@@ -335,13 +391,13 @@ public sealed class CashService(
                 expectedUsd,
                 session.CountedCashNio is { } countedNio ? countedNio - expectedNio : null,
                 session.CountedCashUsd is { } countedUsd ? countedUsd - expectedUsd : null,
-                totals.TransferNioTendered,
+                totals.TransferNioTendered + totals.ExchangeTransferNetNio,
                 totals.TransferUsdTendered,
-                session.CountedTransferNio is { } transferNio ? transferNio - totals.TransferNioTendered : null,
+                session.CountedTransferNio is { } transferNio ? transferNio - totals.TransferNioTendered - totals.ExchangeTransferNetNio : null,
                 session.CountedTransferUsd is { } transferUsd ? transferUsd - totals.TransferUsdTendered : null,
-                totals.CardNioTendered,
+                totals.CardNioTendered + totals.ExchangeCardNetNio,
                 totals.CardUsdTendered,
-                session.CountedCardNio is { } cardNio ? cardNio - totals.CardNioTendered : null,
+                session.CountedCardNio is { } cardNio ? cardNio - totals.CardNioTendered - totals.ExchangeCardNetNio : null,
                 session.CountedCardUsd is { } cardUsd ? cardUsd - totals.CardUsdTendered : null);
         }).ToArray();
     }
@@ -350,8 +406,14 @@ public sealed class CashService(
     internal static bool IsInBusinessDay(Sale sale, DateTimeOffset start, DateTimeOffset end) =>
         sale.CreatedAtUtc >= start && sale.CreatedAtUtc < end;
 
+    private static bool IsInBusinessDay(SaleExchange exchange, DateTimeOffset start, DateTimeOffset end) =>
+        exchange.CreatedAtUtc >= start && exchange.CreatedAtUtc < end;
+
     private static bool IncludedAtClose(Sale sale, CashSession session) =>
         session.ClosedAtUtc is null || sale.ReceivedAtUtc <= session.ClosedAtUtc.Value;
+
+    private static bool IncludedAtClose(SaleExchange exchange, CashSession session) =>
+        session.ClosedAtUtc is null || exchange.CreatedAtUtc <= session.ClosedAtUtc.Value;
 
     /// <summary>Una anulación posterior al cierre no reescribe el arqueo histórico ya emitido.</summary>
     private static bool WasVoidedAfterClose(Sale sale, CashSession session) =>

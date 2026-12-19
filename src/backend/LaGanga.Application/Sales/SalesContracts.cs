@@ -105,7 +105,18 @@ public sealed record CashTotalsDto(
     IReadOnlyList<BankTotalDto> TransfersByBank,
     IReadOnlyList<ChannelTotalDto> ByChannel,
     int ShippingCount = 0,
-    decimal ShippingTotalNio = 0);
+    decimal ShippingTotalNio = 0,
+    int InternalDeliveryCount = 0,
+    decimal InternalDeliveryTotalNio = 0,
+    int ExternalDeliveryCount = 0,
+    decimal ExternalDeliveryTotalNio = 0,
+    int ProductExchangeCount = 0,
+    decimal ExchangeChargesNio = 0,
+    decimal ExchangeRefundsNio = 0,
+    decimal ExchangeNetNio = 0,
+    decimal ExchangeCashNetNio = 0,
+    decimal ExchangeTransferNetNio = 0,
+    decimal ExchangeCardNetNio = 0);
 
 public sealed record CashSummaryDto(
     CashSessionDto Session,
@@ -185,14 +196,16 @@ public sealed record ShippingRequest(
     string? Destination,
     string? Recipient,
     string? Phone,
-    string? Carrier);
+    string? Carrier,
+    DeliveryKind Kind = DeliveryKind.Internal);
 
 public sealed record ShippingDto(
     decimal CostNio,
     string Destination,
     string? Recipient,
     string? Phone,
-    string? Carrier);
+    string? Carrier,
+    DeliveryKind Kind);
 
 public sealed record SaleRequest(
     Guid ClientSaleId,

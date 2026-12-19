@@ -22,9 +22,9 @@ public sealed class ReportService(
 
     private static readonly string[] SalesHeaders =
     [
-        "N.º de venta", "Fecha y hora", "Caja", "Vendedor/a", "Canal", "Subtotal C$", "Descuento C$", "Total C$",
+        "N.º de venta", "Fecha y hora", "Caja", "Vendedor/a", "Canal", "Subtotal C$", "Descuento C$", "Venta mercadería C$", "Total factura C$",
         "Cambio C$", "Pagos", "Estado", "Hecha sin conexión", "Requiere revisión", "Nota de revisión", "Motivo de anulación",
-        "Envío C$", "Destino del envío", "Recibe", "Teléfono", "Lo lleva",
+        "Delivery C$", "Tipo de delivery", "Destino del delivery", "Recibe", "Teléfono", "Lo lleva",
     ];
 
     public async Task<ServiceResult<ReportFile>> SalesAsync(DateOnly fromDate, DateOnly toDate, Actor actor, CancellationToken cancellationToken)
@@ -67,10 +67,18 @@ public sealed class ReportService(
         summary.Blank();
         summary.KeyValue("Total bruto C$ (antes de descuentos)", totals.GrossTotalNio);
         summary.KeyValue("Descuentos C$", totals.DiscountTotalNio);
-        summary.KeyValue($"Envíos cobrados ({totals.ShippingCount}) C$", totals.ShippingTotalNio);
         summary.KeyValue("TOTAL VENDIDO C$", totals.NetTotalNio, bold: true);
+        if (totals.InternalDeliveryCount > 0)
+        {
+            summary.KeyValue($"Delivery interno ({totals.InternalDeliveryCount}) C$", totals.InternalDeliveryTotalNio);
+        }
+        if (totals.ExternalDeliveryCount > 0)
+        {
+            summary.KeyValue($"Delivery externo ({totals.ExternalDeliveryCount}) C$", totals.ExternalDeliveryTotalNio);
+        }
+        summary.KeyValue($"TOTAL DELIVERY ({totals.ShippingCount}) C$", totals.ShippingTotalNio, bold: true);
         summary.Blank();
-        summary.SectionTitle("Por método de pago (neto del cambio)");
+        summary.SectionTitle("Recibido por método (ventas + delivery, neto del cambio)");
         summary.KeyValue("Efectivo C$ (incluye dólares convertidos)", totals.CashTotalNio);
         summary.KeyValue("   Billetes en córdobas recibidos C$", totals.CashNioTendered);
         summary.KeyValue("   Dólares recibidos US$", totals.CashUsdTendered);
@@ -100,7 +108,7 @@ public sealed class ReportService(
         }
 
         var salesSheet = new XlsxSheet(workbook, "Ventas");
-        salesSheet.Header(SalesHeaders, [12, 17, 10, 20, 11, 13, 13, 13, 11, 34, 12, 12, 12, 40, 34, 11, 36, 22, 14, 20]);
+        salesSheet.Header(SalesHeaders, [12, 17, 10, 20, 11, 13, 13, 18, 15, 11, 34, 12, 12, 12, 40, 34, 11, 15, 36, 22, 14, 20]);
         var first = salesSheet.NextRow;
         foreach (var sale in sales)
         {
@@ -112,6 +120,7 @@ public sealed class ReportService(
                 ChannelName(sale.Channel),
                 sale.SubtotalNio,
                 sale.DiscountNio,
+                sale.TotalNio - sale.ShippingNio,
                 sale.TotalNio,
                 sale.ChangeNio,
                 string.Join(" + ", sale.Payments.Select(PaymentText)),
@@ -121,6 +130,7 @@ public sealed class ReportService(
                 sale.ReviewNote,
                 sale.VoidReason,
                 sale.ShippingNio,
+                sale.ShippingDestination is null ? null : sale.DeliveryKind == DeliveryKind.External ? "Externo" : "Interno",
                 sale.ShippingDestination,
                 sale.ShippingRecipient,
                 sale.ShippingPhone,
@@ -316,13 +326,14 @@ public sealed class ReportService(
         sessions.Header(
         [
             "Fecha", "Caja", "Cajero/a", "Apertura", "Cierre", "Estado", "Fondo C$", "Fondo US$", "Ventas", "Anuladas",
-            "Bruto C$", "Descuentos C$", "TOTAL VENDIDO C$", "Efectivo neto C$", "Transferencia (equiv. C$)", "Tarjeta / POS (equiv. C$)",
+            "Bruto C$", "Descuentos C$", "TOTAL VENDIDO C$", "Delivery interno cant.", "Delivery interno C$", "Delivery externo cant.", "Delivery externo C$", "TOTAL DELIVERY C$",
+            "Efectivo neto C$", "Transferencia (equiv. C$)", "Tarjeta / POS (equiv. C$)",
             "EFECTIVO esperado C$", "Efectivo contado C$", "Efectivo diferencia C$", "EFECTIVO esperado US$", "Efectivo contado US$", "Efectivo diferencia US$",
             "TRANSFERENCIA esperada C$", "Transferencia verificada C$", "Transferencia diferencia C$", "TRANSFERENCIA esperada US$", "Transferencia verificada US$", "Transferencia diferencia US$",
             "TARJETA esperada C$", "Tarjeta terminal C$", "Tarjeta diferencia C$", "TARJETA esperada US$", "Tarjeta terminal US$", "Tarjeta diferencia US$",
             "Notas",
         ],
-        [11, 9, 20, 17, 17, 10, 11, 11, 8, 9, 13, 13, 17, 15, 17, 17, 15, 14, 14, 14, 14, 14, 16, 16, 16, 16, 16, 16, 14, 14, 14, 14, 14, 14, 32]);
+        [11, 9, 20, 17, 17, 10, 11, 11, 8, 9, 13, 13, 17, 12, 16, 12, 16, 16, 15, 17, 17, 15, 14, 14, 14, 14, 14, 16, 16, 16, 16, 16, 16, 14, 14, 14, 14, 14, 14, 32]);
         var first = sessions.NextRow;
         foreach (var summary in summaries)
         {
@@ -332,7 +343,9 @@ public sealed class ReportService(
                 BusinessTime.ToBusinessDate(session.OpenedAtUtc), session.RegisterName, session.OpenedByName, Local(session.OpenedAtUtc),
                 session.ClosedAtUtc is { } closed ? Local(closed) : null, session.ClosedAtUtc is null ? "Abierta" : "Cerrada",
                 session.OpeningFloatNio, session.OpeningFloatUsd, totals.SalesCount, totals.VoidedCount,
-                totals.GrossTotalNio, totals.DiscountTotalNio, totals.NetTotalNio, totals.CashTotalNio, totals.TransferTotalNio, totals.CardTotalNio,
+                totals.GrossTotalNio, totals.DiscountTotalNio, totals.NetTotalNio,
+                totals.InternalDeliveryCount, totals.InternalDeliveryTotalNio, totals.ExternalDeliveryCount, totals.ExternalDeliveryTotalNio, totals.ShippingTotalNio,
+                totals.CashTotalNio, totals.TransferTotalNio, totals.CardTotalNio,
                 summary.ExpectedCashNio, session.CountedCashNio, summary.DifferenceCashNio,
                 summary.ExpectedCashUsd, session.CountedCashUsd, summary.DifferenceCashUsd,
                 summary.ExpectedTransferNio, session.CountedTransferNio, summary.DifferenceTransferNio,
@@ -348,12 +361,13 @@ public sealed class ReportService(
         days.Title("Consolidado por día (todas las cajas)", "Esperado = lo que el sistema registró. Contado/verificado = lo que se contó en caja, se verificó en el banco o marcó la terminal al cerrar.");
         days.Header(
         [
-            "Fecha", "Cajas", "Ventas", "Anuladas", "Descuentos C$", "TOTAL VENDIDO C$", "Efectivo neto C$", "Transferencia (equiv. C$)", "Tarjeta / POS (equiv. C$)",
+            "Fecha", "Cajas", "Ventas", "Anuladas", "Descuentos C$", "TOTAL VENDIDO C$", "Delivery interno cant.", "Delivery interno C$", "Delivery externo cant.", "Delivery externo C$", "TOTAL DELIVERY C$",
+            "Efectivo neto C$", "Transferencia (equiv. C$)", "Tarjeta / POS (equiv. C$)",
             "EFECTIVO esperado C$", "Efectivo contado C$", "Efectivo diferencia C$", "EFECTIVO esperado US$", "Efectivo contado US$", "Efectivo diferencia US$",
             "TRANSFERENCIA esperada C$", "Transferencia verificada C$", "TRANSFERENCIA esperada US$", "Transferencia verificada US$",
             "TARJETA esperada C$", "Tarjeta terminal C$", "TARJETA esperada US$", "Tarjeta terminal US$", "Cajas abiertas",
         ],
-        [11, 8, 8, 9, 13, 17, 15, 17, 17, 15, 14, 14, 14, 14, 14, 16, 16, 16, 16, 14, 14, 14, 14, 13], freeze: false);
+        [11, 8, 8, 9, 13, 17, 12, 16, 12, 16, 16, 15, 17, 17, 15, 14, 14, 14, 14, 14, 16, 16, 16, 16, 14, 14, 14, 14, 13], freeze: false);
         first = days.NextRow;
         foreach (var day in summaries.GroupBy(summary => BusinessTime.ToBusinessDate(summary.Session.OpenedAtUtc)).OrderBy(group => group.Key))
         {
@@ -366,7 +380,10 @@ public sealed class ReportService(
                 open > 0 || day.Any(summary => selector(summary) is null) ? null : day.Sum(summary => selector(summary)!.Value);
             days.Row(
                 day.Key, day.Count(), day.Sum(s => s.Totals.SalesCount), day.Sum(s => s.Totals.VoidedCount), day.Sum(s => s.Totals.DiscountTotalNio),
-                day.Sum(s => s.Totals.NetTotalNio), day.Sum(s => s.Totals.CashTotalNio), day.Sum(s => s.Totals.TransferTotalNio), day.Sum(s => s.Totals.CardTotalNio),
+                day.Sum(s => s.Totals.NetTotalNio),
+                day.Sum(s => s.Totals.InternalDeliveryCount), day.Sum(s => s.Totals.InternalDeliveryTotalNio),
+                day.Sum(s => s.Totals.ExternalDeliveryCount), day.Sum(s => s.Totals.ExternalDeliveryTotalNio), day.Sum(s => s.Totals.ShippingTotalNio),
+                day.Sum(s => s.Totals.CashTotalNio), day.Sum(s => s.Totals.TransferTotalNio), day.Sum(s => s.Totals.CardTotalNio),
                 expectedNio, countedNio, countedNio - expectedNio, expectedUsd, countedUsd, countedUsd - expectedUsd,
                 day.Sum(s => s.ExpectedTransferNio), Verified(s => s.Session.CountedTransferNio),
                 day.Sum(s => s.ExpectedTransferUsd), Verified(s => s.Session.CountedTransferUsd),

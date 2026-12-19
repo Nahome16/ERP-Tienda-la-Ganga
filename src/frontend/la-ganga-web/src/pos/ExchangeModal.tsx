@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, CircleAlert, Printer, Repeat, Search } from 'lucide-react'
-import type { CashSession, Exchange, ExchangeLookup, ExchangeResult } from '../lib/apiTypes'
+import type { CashSession, Exchange, ExchangeLookup, ExchangeResult, PosVariant } from '../lib/apiTypes'
 import { formatNio } from '../lib/money'
 import {
-  buildExchangeRequest, choiceError, exchangeOptions, normalizeReceiptNumber, optionLabel, windowText, type ExchangeChoices,
+  buildExchangeRequest, buildProductExchangeRequest, choiceError, exchangeOptions, normalizeReceiptNumber, optionLabel, windowText,
+  type ExchangeChoices, type ProductExchangeDraft,
 } from './exchange'
 import { AuthorizationFields } from './Authorization'
 import { approverReady, emptyApprover, type Approver } from './approver'
 import { Modal } from './Modal'
 import { errorMessage, posRequest } from './net'
 import { newClientSaleId } from './sale'
+import { ProductExchangePanel } from './ProductExchangePanel'
 
 type Props = {
   session: CashSession
@@ -21,13 +23,15 @@ type Props = {
   onClose: () => void
   /** Recibo ya elegido (desde «Ventas de esta caja»): se busca solo al abrir. */
   initialNumber?: string
+  variants: PosVariant[]
+  banks: string[]
 }
 
 /**
- * Cambio de talla o color con el recibo: la prenda regresa al inventario y
- * sale otra talla/color del mismo producto. No mueve dinero ni cambia la venta.
+ * Cambios vinculados al recibo: conserva el flujo principal de talla/color y
+ * permite cambiar por otro producto liquidando solo la diferencia en la caja actual.
  */
-export function ExchangeModal({ session, online, needsApproval, onPrint, onDone, onClose, initialNumber }: Props) {
+export function ExchangeModal({ session, online, needsApproval, onPrint, onDone, onClose, initialNumber, variants, banks }: Props) {
   const [approver, setApprover] = useState<Approver>(emptyApprover)
   const [number, setNumber] = useState(initialNumber ?? '')
   const [lookup, setLookup] = useState<ExchangeLookup | null>(null)
@@ -37,6 +41,15 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<Exchange | null>(null)
+  const [mode, setMode] = useState<'variant' | 'product'>('variant')
+  const [productDraft, setProductDraft] = useState<ProductExchangeDraft>({
+    saleLineId: null,
+    newVariantId: null,
+    discountPerUnitNio: 0,
+    settlementMethod: null,
+    settlementBank: null,
+    settlementReference: null,
+  })
   // Un mismo identificador mientras no cambie lo elegido: si la red falla y se reintenta, el servidor no lo duplica.
   const clientId = useRef(newClientSaleId())
 
@@ -57,6 +70,7 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
       const result = await posRequest<ExchangeLookup>(`/api/v1/exchanges/lookup?number=${encodeURIComponent(digits)}`)
       setLookup(result)
       setChoices({})
+      setProductDraft({ saleLineId: null, newVariantId: null, discountPerUnitNio: 0, settlementMethod: null, settlementBank: null, settlementReference: null })
       setErrors({})
       clientId.current = newClientSaleId()
     } catch (caught) {
@@ -91,17 +105,24 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
 
   async function confirm() {
     if (!lookup) return
-    const built = buildExchangeRequest(lookup, choices, { clientExchangeId: clientId.current, cashSessionId: session.id, note })
-    if (!built.request) {
-      setErrors(built.errors)
+    const variantBuilt = mode === 'variant'
+      ? buildExchangeRequest(lookup, choices, { clientExchangeId: clientId.current, cashSessionId: session.id, note })
+      : null
+    const productBuilt = mode === 'product'
+      ? buildProductExchangeRequest(lookup, variants, productDraft, { clientExchangeId: clientId.current, cashSessionId: session.id, note })
+      : null
+    const request = variantBuilt?.request ?? productBuilt?.request ?? null
+    if (!request) {
+      if (variantBuilt) setErrors(variantBuilt.errors ?? {})
+      else setErrors({ form: productBuilt?.error ?? 'Completá el cambio.' })
       return
     }
     setBusy(true)
     setError(null)
     try {
       const body = needsApproval
-        ? { ...built.request, approverUsername: approver.username.trim(), approverPassword: approver.password }
-        : built.request
+        ? { ...request, approverUsername: approver.username.trim(), approverPassword: approver.password }
+        : request
       const result = await posRequest<ExchangeResult>('/api/v1/exchanges', { method: 'POST', body })
       setDone(result.exchange)
       onDone(result.exchange)
@@ -133,20 +154,26 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
           {done.lines.map((line, index) => (
             <li key={`${line.returnedBarcode}-${line.newBarcode}-${index}`}>
               <b>{line.quantity} × {line.productName}</b>
-              <span>{line.returnedSizeName} · {line.returnedColorName} <ArrowRight size={14} strokeWidth={2} aria-label="por" /> {line.newSizeName} · {line.newColorName}</span>
+              <span>{line.returnedSizeName} · {line.returnedColorName} <ArrowRight size={14} strokeWidth={2} aria-label="por" /> {line.newProductName} · {line.newSizeName} · {line.newColorName}</span>
             </li>
           ))}
         </ul>
+        {done.kind === 'Product' && (
+          <p className={`pv-banner ${done.differenceNio < 0 ? 'pv-banner-warn' : 'pv-banner-ok'}`}>
+            <span>{done.differenceNio > 0 ? `Diferencia cobrada: ${formatNio(done.differenceNio)}.` : done.differenceNio < 0 ? `Diferencia devuelta: ${formatNio(Math.abs(done.differenceNio))}.` : 'Cambio sin diferencia de dinero.'}</span>
+          </p>
+        )}
         <p className="pv-note">El inventario ya se actualizó: la prenda devuelta volvió a existencia y la nueva salió. Entregá el comprobante junto con el recibo original.</p>
       </Modal>
     )
   }
 
   const selectedCount = lookup ? lookup.lines.filter((line) => (choices[line.saleLineId]?.quantity ?? 0) > 0).length : 0
+  const productReady = Boolean(productDraft.saleLineId && productDraft.newVariantId)
 
   return (
     <Modal
-      title="Cambio de talla"
+      title="Cambios con recibo"
       size="lg"
       onClose={onClose}
       locked={busy}
@@ -154,8 +181,8 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
         <>
           <button type="button" className="pv-btn pv-btn-secondary" onClick={onClose} disabled={busy}>Cancelar</button>
           {lookup?.canExchange && (
-            <button type="button" className="pv-btn pv-btn-primary" onClick={() => { void confirm() }} disabled={busy || !online || selectedCount === 0 || (needsApproval && !approverReady(approver))}>
-              <Repeat size={18} strokeWidth={1.75} aria-hidden="true" />{busy ? 'Registrando…' : 'Registrar cambio'}
+            <button type="button" className="pv-btn pv-btn-primary" onClick={() => { void confirm() }} disabled={busy || !online || (mode === 'variant' ? selectedCount === 0 : !productReady) || (needsApproval && !approverReady(approver))}>
+              <Repeat size={18} strokeWidth={1.75} aria-hidden="true" />{busy ? 'Registrando…' : mode === 'variant' ? 'Registrar cambio de talla' : 'Registrar cambio de producto'}
             </button>
           )}
         </>
@@ -190,8 +217,14 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
 
           {lookup.canExchange && (
             <>
-              <p className="pv-note">Marcá cuántas unidades regresan y qué talla o color se lleva. Se mantiene el precio pagado: no se cobra ni se devuelve dinero.</p>
-              <ul className="pv-xch-lines">
+              <div className="pv-seg pv-xch-mode" role="tablist" aria-label="Tipo de cambio">
+                <button type="button" role="tab" aria-selected={mode === 'variant'} className={mode === 'variant' ? 'is-active' : undefined} onClick={() => { setMode('variant'); setErrors({}); clientId.current = newClientSaleId() }}>Misma prenda: talla o color</button>
+                <button type="button" role="tab" aria-selected={mode === 'product'} className={mode === 'product' ? 'is-active' : undefined} onClick={() => { setMode('product'); setErrors({}); clientId.current = newClientSaleId() }}>Otro producto</button>
+              </div>
+              {mode === 'variant' ? (
+                <>
+                  <p className="pv-note">Marcá cuántas unidades regresan y qué talla o color se lleva. Se mantiene el precio pagado: no se cobra ni se devuelve dinero.</p>
+                  <ul className="pv-xch-lines">
                 {lookup.lines.map((line) => {
                   const choice = choices[line.saleLineId]
                   const options = exchangeOptions(line)
@@ -237,12 +270,16 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
                     </li>
                   )
                 })}
-              </ul>
+                  </ul>
+                </>
+              ) : (
+                <ProductExchangePanel lookup={lookup} variants={variants} banks={banks} value={productDraft} onChange={(next) => { setProductDraft(next); setErrors({}); clientId.current = newClientSaleId() }} busy={busy} />
+              )}
               <label className="pv-field">
                 <span>Nota (opcional)</span>
                 <input value={note} maxLength={500} placeholder="Ej.: le quedó pequeña" onChange={(event) => setNote(event.target.value)} disabled={busy} />
               </label>
-              {needsApproval && <AuthorizationFields value={approver} onChange={setApprover} action="este cambio de talla" disabled={busy} />}
+              {needsApproval && <AuthorizationFields value={approver} onChange={setApprover} action={mode === 'variant' ? 'este cambio de talla' : 'este cambio por otro producto'} disabled={busy} />}
               {errors.form && <p className="pv-error" role="alert">{errors.form}</p>}
             </>
           )}

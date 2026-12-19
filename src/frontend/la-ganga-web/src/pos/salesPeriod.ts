@@ -112,6 +112,10 @@ export type SalesSummary = {
   byChannel: Record<SaleChannel, { count: number; totalNio: number }>
   shippingCount: number
   shippingNio: number
+  internalDeliveryCount: number
+  internalDeliveryNio: number
+  externalDeliveryCount: number
+  externalDeliveryNio: number
   units: number
 }
 
@@ -121,7 +125,9 @@ export function summarizeSales(sales: Sale[]): SalesSummary {
     count: 0, totalNio: 0, voidedCount: 0, voidedNio: 0,
     byMethod: { Cash: 0, Card: 0, Transfer: 0 },
     byChannel: { Store: { count: 0, totalNio: 0 }, WhatsApp: { count: 0, totalNio: 0 }, Facebook: { count: 0, totalNio: 0 } },
-    shippingCount: 0, shippingNio: 0, units: 0,
+    shippingCount: 0, shippingNio: 0,
+    internalDeliveryCount: 0, internalDeliveryNio: 0, externalDeliveryCount: 0, externalDeliveryNio: 0,
+    units: 0,
   }
   for (const sale of sales) {
     if (sale.status === 'Voided') {
@@ -130,16 +136,24 @@ export function summarizeSales(sales: Sale[]): SalesSummary {
       continue
     }
     summary.count += 1
-    summary.totalNio = round2(summary.totalNio + sale.totalNio)
+    const merchandiseNio = round2(sale.totalNio - (sale.shipping?.costNio ?? 0))
+    summary.totalNio = round2(summary.totalNio + merchandiseNio)
     summary.units += sale.lines.reduce((sum, line) => sum + line.quantity, 0)
     for (const payment of sale.payments) summary.byMethod[payment.method] = round2(summary.byMethod[payment.method] + payment.amountNio)
     summary.byMethod.Cash = round2(summary.byMethod.Cash - sale.changeNio)
     const channel = summary.byChannel[sale.channel]
     channel.count += 1
-    channel.totalNio = round2(channel.totalNio + sale.totalNio)
+    channel.totalNio = round2(channel.totalNio + merchandiseNio)
     if (sale.shipping) {
       summary.shippingCount += 1
       summary.shippingNio = round2(summary.shippingNio + sale.shipping.costNio)
+      if (sale.shipping.kind === 'External') {
+        summary.externalDeliveryCount += 1
+        summary.externalDeliveryNio = round2(summary.externalDeliveryNio + sale.shipping.costNio)
+      } else {
+        summary.internalDeliveryCount += 1
+        summary.internalDeliveryNio = round2(summary.internalDeliveryNio + sale.shipping.costNio)
+      }
     }
   }
   return summary

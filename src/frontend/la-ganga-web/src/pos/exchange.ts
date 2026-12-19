@@ -1,9 +1,19 @@
-import type { ExchangeLookup, ExchangeOption, ExchangeRequest, ExchangeableLine } from '../lib/apiTypes'
+import type { ExchangeLookup, ExchangeOption, ExchangeRequest, ExchangeableLine, PaymentMethod, PosVariant } from '../lib/apiTypes'
+import { round2 } from '../lib/money'
 
 /** Lo que la cajera eligió para una prenda del recibo: cuántas regresan y qué talla/color se llevan. */
 export type ExchangeChoice = { quantity: number; newVariantId: string | null }
 
 export type ExchangeChoices = Record<string, ExchangeChoice>
+
+export type ProductExchangeDraft = {
+  saleLineId: string | null
+  newVariantId: string | null
+  discountPerUnitNio: number
+  settlementMethod: PaymentMethod | null
+  settlementBank: string | null
+  settlementReference: string | null
+}
 
 /** Deja solo los dígitos del número de recibo («V-000123», «123», «v 123»). Vacío si no hay ninguno. */
 export function normalizeReceiptNumber(input: string): string {
@@ -73,6 +83,60 @@ export function buildExchangeRequest(
         const choice = choices[line.saleLineId] as ExchangeChoice
         return { saleLineId: line.saleLineId, quantity: choice.quantity, newVariantId: choice.newVariantId as string }
       }),
+    },
+  }
+}
+
+export function productExchangeAmounts(line: ExchangeableLine, target: PosVariant, discountPerUnitNio: number) {
+  const discount = round2(Math.max(0, discountPerUnitNio))
+  const returnedCreditNio = round2(Math.max(0, line.unitPrice - discount))
+  const newTotalNio = round2(target.price)
+  return { returnedCreditNio, newTotalNio, differenceNio: round2(newTotalNio - returnedCreditNio) }
+}
+
+/** Arma un cambio de una prenda por otro producto. El servidor vuelve a calcular todos los importes. */
+export function buildProductExchangeRequest(
+  lookup: ExchangeLookup,
+  variants: PosVariant[],
+  draft: ProductExchangeDraft,
+  options: { clientExchangeId: string; cashSessionId: string; note: string },
+): { request: ExchangeRequest; error: null } | { request: null; error: string } {
+  const line = lookup.lines.find((candidate) => candidate.saleLineId === draft.saleLineId)
+  if (!line || line.available < 1) return { request: null, error: 'Elegí la prenda que regresa.' }
+  const target = variants.find((candidate) => candidate.variantId === draft.newVariantId)
+  if (!target || target.stock < 1) return { request: null, error: 'Elegí un producto con existencia.' }
+  if (target.productId === line.productId) return { request: null, error: 'Para el mismo producto usá Cambio de talla o color.' }
+  if (!Number.isFinite(draft.discountPerUnitNio) || draft.discountPerUnitNio < 0 || draft.discountPerUnitNio > line.unitPrice) {
+    return { request: null, error: 'El descuento debe estar entre C$0 y el precio original de la prenda.' }
+  }
+  if (target.price >= line.unitPrice && draft.discountPerUnitNio !== 0) {
+    return { request: null, error: 'El descuento solo se indica cuando podría corresponder una devolución.' }
+  }
+  const amounts = productExchangeAmounts(line, target, draft.discountPerUnitNio)
+  if (amounts.differenceNio !== 0 && !draft.settlementMethod) {
+    return { request: null, error: amounts.differenceNio > 0 ? 'Elegí cómo se pagó la diferencia.' : 'Elegí cómo se devolvió la diferencia.' }
+  }
+  if (amounts.differenceNio !== 0 && draft.settlementMethod === 'Transfer' && !draft.settlementBank?.trim()) {
+    return { request: null, error: 'Elegí el banco de la transferencia.' }
+  }
+  const note = options.note.trim()
+  return {
+    error: null,
+    request: {
+      clientExchangeId: options.clientExchangeId,
+      saleId: lookup.saleId,
+      cashSessionId: options.cashSessionId,
+      kind: 'Product',
+      note: note ? note.slice(0, 500) : null,
+      settlementMethod: amounts.differenceNio === 0 ? null : draft.settlementMethod,
+      settlementBank: amounts.differenceNio !== 0 && draft.settlementMethod === 'Transfer' ? draft.settlementBank : null,
+      settlementReference: amounts.differenceNio !== 0 && draft.settlementMethod !== 'Cash' ? draft.settlementReference?.trim() || null : null,
+      items: [{
+        saleLineId: line.saleLineId,
+        quantity: 1,
+        newVariantId: target.variantId,
+        returnedDiscountPerUnitNio: round2(draft.discountPerUnitNio),
+      }],
     },
   }
 }

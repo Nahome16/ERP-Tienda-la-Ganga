@@ -347,7 +347,8 @@ function SummaryBar({ summary }: { summary: SalesSummary }) {
       {(Object.keys(methodNames) as PaymentMethod[]).filter((method) => summary.byMethod[method] !== 0).map((method) => (
         <div key={method} className="pv-sales-kpi"><span>{methodNames[method]}</span><strong>{formatNio(summary.byMethod[method])}</strong></div>
       ))}
-      {summary.shippingCount > 0 && <div className="pv-sales-kpi"><span>Envíos</span><strong>{formatNio(summary.shippingNio)}</strong><small>{summary.shippingCount} con envío</small></div>}
+      {summary.internalDeliveryCount > 0 && <div className="pv-sales-kpi"><span>Delivery interno</span><strong>{formatNio(summary.internalDeliveryNio)}</strong><small>{summary.internalDeliveryCount} delivery(s)</small></div>}
+      {summary.externalDeliveryCount > 0 && <div className="pv-sales-kpi"><span>Delivery externo</span><strong>{formatNio(summary.externalDeliveryNio)}</strong><small>{summary.externalDeliveryCount} delivery(s)</small></div>}
       {channels.length > 1 && (
         <div className="pv-sales-kpi"><span>Canales</span><small>{channels.map(([channel, value]) => `${channelLabel[channel]} ${value.count}`).join(' · ')}</small></div>
       )}

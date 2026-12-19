@@ -50,6 +50,7 @@ export function normalizeShipping(shipping: SaleShipping | null | undefined): Sa
     recipient: clean(shipping.recipient, 120),
     phone: clean(shipping.phone, 30),
     carrier: clean(shipping.carrier, 120),
+    kind: shipping.kind === 'External' ? 'External' : 'Internal',
   }
 }
 

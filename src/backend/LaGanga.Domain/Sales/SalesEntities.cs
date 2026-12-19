@@ -32,6 +32,12 @@ public enum SaleStatus
     Voided,
 }
 
+public enum DeliveryKind
+{
+    Internal,
+    External,
+}
+
 public sealed class CashRegister
 {
     public const int NameMaxLength = 60;
@@ -230,6 +236,9 @@ public sealed class Sale
     /// <summary>Quién lo lleva: repartidor o empresa de envíos.</summary>
     public string? ShippingCarrier { get; private set; }
 
+    /// <summary>Interno por defecto; externo cuando el servicio lo presta un tercero.</summary>
+    public DeliveryKind DeliveryKind { get; private set; } = DeliveryKind.Internal;
+
     public Guid? DiscountApprovalId { get; private set; }
 
     public DateTimeOffset? VoidedAtUtc { get; private set; }
@@ -260,7 +269,7 @@ public sealed class Sale
         DiscountApprovalId = discountApprovalId;
     }
 
-    public void SetShipping(decimal costNio, string destination, string? recipient, string? phone, string? carrier)
+    public void SetShipping(decimal costNio, string destination, string? recipient, string? phone, string? carrier, DeliveryKind kind)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(costNio);
         ArgumentException.ThrowIfNullOrWhiteSpace(destination);
@@ -269,6 +278,7 @@ public sealed class Sale
         ShippingRecipient = Clean(recipient);
         ShippingPhone = Clean(phone);
         ShippingCarrier = Clean(carrier);
+        DeliveryKind = kind;
     }
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

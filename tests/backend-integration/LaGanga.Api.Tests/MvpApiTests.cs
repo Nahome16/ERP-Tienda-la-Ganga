@@ -60,6 +60,8 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
         Assert.Equal(3000m, totals.GetProperty("grossTotalNio").GetDecimal());
         Assert.Equal(200m, totals.GetProperty("discountTotalNio").GetDecimal());
         Assert.Equal(2800m, totals.GetProperty("netTotalNio").GetDecimal());
+        Assert.Equal(500m, summary.GetProperty("session").GetProperty("openingFloatNio").GetDecimal());
+        Assert.Equal(20m, summary.GetProperty("session").GetProperty("openingFloatUsd").GetDecimal());
         Assert.Equal(1100m, totals.GetProperty("cashNioTendered").GetDecimal());
         Assert.Equal(20m, totals.GetProperty("cashUsdTendered").GetDecimal());
         Assert.Equal(734m, totals.GetProperty("cashUsdEquivalentNio").GetDecimal());
@@ -72,6 +74,9 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
             totals.GetProperty("cashTotalNio").GetDecimal() + totals.GetProperty("transferTotalNio").GetDecimal() + totals.GetProperty("cardTotalNio").GetDecimal());
         Assert.Equal(1566m, summary.GetProperty("expectedCashNio").GetDecimal());
         Assert.Equal(40m, summary.GetProperty("expectedCashUsd").GetDecimal());
+        // El fondo no incrementa la venta: solo se suma al efectivo esperado para compararlo con la gaveta.
+        Assert.Equal(500m + 1100m - 34m, summary.GetProperty("expectedCashNio").GetDecimal());
+        Assert.Equal(20m + 20m, summary.GetProperty("expectedCashUsd").GetDecimal());
         Assert.Equal("BAC", totals.GetProperty("transfersByBank")[0].GetProperty("bank").GetString());
 
         var closed = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{session}/close",
@@ -860,6 +865,82 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
         Assert.Equal(750m, oldSummary.GetProperty("totals").GetProperty("netTotalNio").GetDecimal());
 
         _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{currentSession}/close", new { countedCashNio = 0m, countedCashUsd = 0m });
+    }
+
+    [PostgresFact]
+    public async Task ProductExchangeRecordsOnlyTheDifferenceInCurrentCashSession()
+    {
+        var catalogs = await LoadCatalogsAsync();
+        var original = await CreateProductAsync(catalogs, "Pantalón factura anterior", 600m, [(2, 250m), (2, 250m)]);
+        var originalOne = original.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        var originalTwo = original.GetProperty("variants")[1].GetProperty("id").GetGuid();
+        var expensive = await CreateProductAsync(catalogs, "Pantalón de mayor precio", 800m, [(2, 350m)]);
+        var expensiveVariant = expensive.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        var cheaper = await CreateProductAsync(catalogs, "Pantalón de menor precio", 500m, [(2, 200m)]);
+        var cheaperVariant = cheaper.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        var seller = await CreateSellerAsync();
+
+        var oldSession = await OpenCashAsync(seller, 0m, 0m);
+        var sold = await PostSaleAsync(
+            seller,
+            oldSession,
+            Guid.NewGuid(),
+            [(originalOne, 1, 600m), (originalTwo, 1, 600m)],
+            null,
+            null,
+            [Pay("Cash", "NIO", 1200m)]);
+        var sale = sold.GetProperty("sale");
+        var saleId = sale.GetProperty("id").GetGuid();
+        _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{oldSession}/close", new { countedCashNio = 1200m, countedCashUsd = 0m });
+        await fixture.ExecuteSqlAsync(
+            $"UPDATE sales.sales SET \"CreatedAtUtc\" = \"CreatedAtUtc\" - INTERVAL '3 days', \"ReceivedAtUtc\" = \"ReceivedAtUtc\" - INTERVAL '3 days' WHERE \"Id\" = '{saleId}'; " +
+            $"UPDATE sales.cash_sessions SET \"OpenedAtUtc\" = \"OpenedAtUtc\" - INTERVAL '3 days', \"ClosedAtUtc\" = \"ClosedAtUtc\" - INTERVAL '3 days' WHERE \"Id\" = '{oldSession}'");
+
+        var currentSession = await OpenCashAsync(seller, 0m, 0m);
+        var lookup = await GetAsync(seller.Client, $"/api/v1/exchanges/lookup?number={sale.GetProperty("number").GetString()}");
+        var lines = lookup.GetProperty("lines").EnumerateArray().ToDictionary(
+            line => line.GetProperty("variantId").GetGuid(),
+            line => line.GetProperty("saleLineId").GetGuid());
+
+        async Task<JsonElement> Exchange(Guid saleLineId, Guid newVariantId, decimal discount, string note) =>
+            await PostAsync(seller.Client, seller.Csrf, "/api/v1/exchanges", new
+            {
+                clientExchangeId = Guid.NewGuid(),
+                saleId,
+                cashSessionId = currentSession,
+                kind = "Product",
+                items = new[] { new { saleLineId, quantity = 1, newVariantId, returnedDiscountPerUnitNio = discount } },
+                settlementMethod = "Cash",
+                note,
+                approverUsername = CatalogApiFixture.AdminUsername,
+                approverPassword = CatalogApiFixture.DefaultPassword,
+            }, HttpStatusCode.Created);
+
+        var charged = (await Exchange(lines[originalOne], expensiveVariant, 0m, "Pagó diferencia")).GetProperty("exchange");
+        Assert.Equal("Product", charged.GetProperty("kind").GetString());
+        Assert.Equal(600m, charged.GetProperty("returnedCreditNio").GetDecimal());
+        Assert.Equal(800m, charged.GetProperty("newTotalNio").GetDecimal());
+        Assert.Equal(200m, charged.GetProperty("differenceNio").GetDecimal());
+
+        var refunded = (await Exchange(lines[originalTwo], cheaperVariant, 20m, "Se devolvió diferencia")).GetProperty("exchange");
+        Assert.Equal(-80m, refunded.GetProperty("differenceNio").GetDecimal());
+
+        var summary = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{currentSession}/summary");
+        var totals = summary.GetProperty("totals");
+        Assert.Equal(0, totals.GetProperty("salesCount").GetInt32());
+        Assert.Equal(0m, totals.GetProperty("netTotalNio").GetDecimal());
+        Assert.Equal(2, totals.GetProperty("productExchangeCount").GetInt32());
+        Assert.Equal(200m, totals.GetProperty("exchangeChargesNio").GetDecimal());
+        Assert.Equal(80m, totals.GetProperty("exchangeRefundsNio").GetDecimal());
+        Assert.Equal(120m, totals.GetProperty("exchangeNetNio").GetDecimal());
+        Assert.Equal(120m, totals.GetProperty("exchangeCashNetNio").GetDecimal());
+        Assert.Equal(120m, summary.GetProperty("expectedCashNio").GetDecimal());
+
+        var oldSummary = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{oldSession}/summary");
+        Assert.Equal(1200m, oldSummary.GetProperty("totals").GetProperty("netTotalNio").GetDecimal());
+        Assert.Equal(0, oldSummary.GetProperty("totals").GetProperty("productExchangeCount").GetInt32());
+
+        _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{currentSession}/close", new { countedCashNio = 120m, countedCashUsd = 0m });
     }
 
     // ---------------------------------------------------------------- ayudas

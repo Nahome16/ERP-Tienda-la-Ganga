@@ -35,9 +35,14 @@ public sealed record ExchangeLineDto(
     string ReturnedSizeName,
     string ReturnedColorName,
     string ReturnedBarcode,
+    string NewProductName,
     string NewSizeName,
     string NewColorName,
-    string NewBarcode);
+    string NewBarcode,
+    decimal ReturnedDiscountPerUnitNio,
+    decimal ReturnedCreditUnitNio,
+    decimal NewUnitPriceNio,
+    decimal DifferenceNio);
 
 public sealed record ExchangeDto(
     Guid Id,
@@ -48,6 +53,13 @@ public sealed record ExchangeDto(
     string UserName,
     string? RegisterName,
     string? Note,
+    SaleExchangeKind Kind,
+    decimal ReturnedCreditNio,
+    decimal NewTotalNio,
+    decimal DifferenceNio,
+    PaymentMethod? SettlementMethod,
+    string? SettlementBank,
+    string? SettlementReference,
     IReadOnlyList<ExchangeLineDto> Lines);
 
 /// <summary>Lo que se necesita para decidir un cambio: la venta, el plazo y qué se puede cambiar.</summary>
@@ -64,7 +76,11 @@ public sealed record ExchangeLookupDto(
     IReadOnlyList<ExchangeableLineDto> Lines,
     IReadOnlyList<ExchangeDto> Exchanges);
 
-public sealed record ExchangeItemRequest(Guid SaleLineId, int Quantity, Guid NewVariantId);
+public sealed record ExchangeItemRequest(
+    Guid SaleLineId,
+    int Quantity,
+    Guid NewVariantId,
+    decimal ReturnedDiscountPerUnitNio = 0);
 
 public sealed record ExchangeRequest(
     Guid ClientExchangeId,
@@ -73,7 +89,11 @@ public sealed record ExchangeRequest(
     IReadOnlyList<ExchangeItemRequest>? Items,
     string? Note,
     string? ApproverUsername = null,
-    string? ApproverPassword = null);
+    string? ApproverPassword = null,
+    SaleExchangeKind Kind = SaleExchangeKind.Variant,
+    PaymentMethod? SettlementMethod = null,
+    string? SettlementBank = null,
+    string? SettlementReference = null);
 
 public sealed record ExchangeResultDto(bool AlreadyProcessed, ExchangeDto Exchange);
 

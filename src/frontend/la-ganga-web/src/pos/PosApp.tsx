@@ -247,10 +247,10 @@ export function PosApp({ user, canReturnToAdmin, onNavigate, onLogout, offlineSt
           {session && canExchange && !previousDaySession && (
             <button
               type="button" className="pv-btn pv-btn-secondary pv-top-btn" onClick={() => { setExchangeNumber(undefined); setPanel('exchange') }}
-              aria-label="Cambio de talla" title={connection === 'online' ? 'Cambio de talla con recibo' : 'Cambio de talla (necesita conexión)'}
+              aria-label="Cambios" title={connection === 'online' ? 'Cambio de talla o de producto con recibo' : 'Cambios (necesitan conexión)'}
               data-testid="exchange-button"
             >
-              <Repeat size={18} strokeWidth={1.75} aria-hidden="true" /><span className="pv-btn-label">Cambio de talla</span>
+              <Repeat size={18} strokeWidth={1.75} aria-hidden="true" /><span className="pv-btn-label">Cambios</span>
             </button>
           )}
           <button
@@ -399,6 +399,8 @@ export function PosApp({ user, canReturnToAdmin, onNavigate, onLogout, offlineSt
           session={session}
           online={connection === 'online'}
           needsApproval={!hasPermission(user, 'sale.void')}
+              variants={state.snapshot?.snapshot.variants ?? []}
+              banks={settings?.banks ?? []}
           onPrint={(exchange) => setPrintJob({ nonce: Date.now(), exchange })}
           onDone={(exchange) => {
             notify(`Cambio ${exchange.number} registrado.`, 'ok')

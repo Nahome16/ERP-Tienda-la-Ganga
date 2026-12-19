@@ -78,9 +78,13 @@ export type CashTotals = {
   reviewCount: number
   grossTotalNio: number
   discountTotalNio: number
-  /** Envíos cobrados en las ventas confirmadas (incluidos en el total vendido). */
+  /** Delivery cobrado en facturas confirmadas; se reporta separado de la mercadería vendida. */
   shippingCount?: number
   shippingTotalNio?: number
+  internalDeliveryCount?: number
+  internalDeliveryTotalNio?: number
+  externalDeliveryCount?: number
+  externalDeliveryTotalNio?: number
   netTotalNio: number
   cashNioTendered: number
   cashUsdTendered: number
@@ -97,6 +101,13 @@ export type CashTotals = {
   cardUsdEquivalentNio: number
   transfersByBank: { bank: string; totalNio: number; totalUsd: number }[]
   byChannel: { channel: SaleChannel; salesCount: number; totalNio: number }[]
+  productExchangeCount?: number
+  exchangeChargesNio?: number
+  exchangeRefundsNio?: number
+  exchangeNetNio?: number
+  exchangeCashNetNio?: number
+  exchangeTransferNetNio?: number
+  exchangeCardNetNio?: number
 }
 
 export type CashSummary = {
@@ -156,13 +167,17 @@ export type SaleRequestPayment = {
   reference: string | null
 }
 
-/** Envío de una venta: el costo se suma al total que paga el cliente. */
+export type DeliveryKind = 'Internal' | 'External'
+
+/** Delivery de una venta: se cobra en la factura, pero se reporta separado de la mercadería. */
 export type SaleShipping = {
   costNio: number
   destination: string
   recipient: string | null
   phone: string | null
   carrier: string | null
+  /** Ausente en borradores antiguos equivale a Internal. */
+  kind?: DeliveryKind
 }
 
 export type SaleRequest = {
@@ -513,10 +528,17 @@ export type ExchangeLine = {
   returnedSizeName: string
   returnedColorName: string
   returnedBarcode: string
+  newProductName: string
   newSizeName: string
   newColorName: string
   newBarcode: string
+  returnedDiscountPerUnitNio: number
+  returnedCreditUnitNio: number
+  newUnitPriceNio: number
+  differenceNio: number
 }
+
+export type SaleExchangeKind = 'Variant' | 'Product'
 
 export type Exchange = {
   id: string
@@ -527,6 +549,13 @@ export type Exchange = {
   userName: string
   registerName: string | null
   note: string | null
+  kind: SaleExchangeKind
+  returnedCreditNio: number
+  newTotalNio: number
+  differenceNio: number
+  settlementMethod: PaymentMethod | null
+  settlementBank: string | null
+  settlementReference: string | null
   lines: ExchangeLine[]
 }
 
@@ -544,7 +573,7 @@ export type ExchangeLookup = {
   exchanges: Exchange[]
 }
 
-export type ExchangeItemRequest = { saleLineId: string; quantity: number; newVariantId: string }
+export type ExchangeItemRequest = { saleLineId: string; quantity: number; newVariantId: string; returnedDiscountPerUnitNio?: number }
 
 export type ExchangeRequest = {
   clientExchangeId: string
@@ -552,6 +581,10 @@ export type ExchangeRequest = {
   cashSessionId: string | null
   items: ExchangeItemRequest[]
   note: string | null
+  kind?: SaleExchangeKind
+  settlementMethod?: PaymentMethod | null
+  settlementBank?: string | null
+  settlementReference?: string | null
 }
 
 export type ExchangeResult = { alreadyProcessed: boolean; exchange: Exchange }
