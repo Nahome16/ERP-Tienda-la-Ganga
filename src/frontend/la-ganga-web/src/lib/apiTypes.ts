@@ -71,7 +71,31 @@ export type CashSession = {
   countedCardUsd: number | null
 }
 
+export type PartnerClosing = {
+  partnerId: string
+  partnerName: string
+  salesNio: number
+  exchangeNio: number
+  totalNio: number
+  cashNio: number
+  transferNio: number
+  cardNio: number
+  compensationNio: number
+  movements: {
+    saleNumber: number
+    exchangeNumber: number | null
+    productName: string
+    quantity: number
+    discountNio: number
+    netNio: number
+  }[]
+}
+
 export type CashTotals = {
+  mainSalesNio?: number
+  mainTotalNio?: number
+  externalTotalNio?: number
+  externalPartners?: PartnerClosing[]
   salesCount: number
   voidedCount: number
   voidedTotalNio: number
@@ -417,6 +441,7 @@ export type AuditRow = {
 // ---- Socios e inversión (solo administrador) — ver docs/30, sección 11 ----
 
 export type Partner = {
+  isExternal: boolean
   id: string
   name: string
   phone: string | null

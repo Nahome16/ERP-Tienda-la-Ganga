@@ -251,6 +251,12 @@ public sealed class Sale
 
     public IReadOnlyCollection<SalePayment> Payments => _payments;
 
+    private readonly List<ExternalShare> _externalShares = [];
+
+    public IReadOnlyCollection<ExternalShare> ExternalShares => _externalShares;
+
+    public void AddExternalShare(ExternalShare share) => _externalShares.Add(share);
+
     public void SetTotals(
         decimal subtotalNio,
         DiscountType? discountType,

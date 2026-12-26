@@ -9,13 +9,14 @@ public sealed class Partner
     {
     }
 
-    public Partner(Guid id, string name, string? phone, string? notes, Guid? createdBy, DateTimeOffset createdAtUtc)
+    public Partner(Guid id, string name, string? phone, string? notes, Guid? createdBy, DateTimeOffset createdAtUtc, bool isExternal = false)
     {
         Id = id;
         Rename(name);
         Phone = Clean(phone);
         Notes = Clean(notes);
         IsActive = true;
+        IsExternal = isExternal;
         CreatedBy = createdBy;
         CreatedAtUtc = createdAtUtc;
         Version = 1;
@@ -33,18 +34,21 @@ public sealed class Partner
 
     public bool IsActive { get; private set; }
 
+    public bool IsExternal { get; private set; }
+
     public Guid? CreatedBy { get; private set; }
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
 
     public long Version { get; private set; }
 
-    public void Update(string name, string? phone, string? notes, bool isActive)
+    public void Update(string name, string? phone, string? notes, bool isActive, bool? isExternal = null)
     {
         Rename(name);
         Phone = Clean(phone);
         Notes = Clean(notes);
         IsActive = isActive;
+        IsExternal = isExternal ?? IsExternal;
     }
 
     private void Rename(string name)

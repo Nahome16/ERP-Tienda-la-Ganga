@@ -2,9 +2,9 @@ using LaGanga.Application.Common;
 
 namespace LaGanga.Application.Investment;
 
-public sealed record PartnerDto(Guid Id, string Name, string? Phone, string? Notes, bool IsActive, long Version);
+public sealed record PartnerDto(Guid Id, string Name, string? Phone, string? Notes, bool IsActive, long Version, bool IsExternal = false);
 
-public sealed record PartnerInput(string? Name, string? Phone, string? Notes, bool? IsActive);
+public sealed record PartnerInput(string? Name, string? Phone, string? Notes, bool? IsActive, bool? IsExternal = null);
 
 /// <summary>Una fila por socio (y «Sin socio»). Dinero en córdobas.</summary>
 public sealed record PartnerSummaryDto(

@@ -52,6 +52,20 @@ describe('buscar y resumir ventas', () => {
   ]
   const rows = sales.map(row)
 
+  it('separa ambos tipos, cuenta los gratuitos e ignora las entregas anuladas', () => {
+    const shipping = { costNio: 50, destination: 'Managua', recipient: null, phone: null, carrier: null }
+    const summary = summarizeSales([
+      ...sales,
+      sale({ totalNio: 450, shipping }),
+      sale({ totalNio: 300, shipping: { ...shipping, kind: 'Internal', costNio: 0 } }),
+      sale({ totalNio: 500, status: 'Voided', shipping: { ...shipping, kind: 'External' } }),
+    ])
+    expect(summary).toMatchObject({
+      count: 4, totalNio: 2550, shippingCount: 3, shippingNio: 130,
+      internalDeliveryCount: 2, internalDeliveryNio: 50, externalDeliveryCount: 1, externalDeliveryNio: 80,
+    })
+  })
+
   it('busca por recibo, cliente, prenda, destino o monto', () => {
     expect(searchSales(rows, '123').map((item) => item.sale.number)).toEqual(['V-000123'])
     expect(searchSales(rows, 'v-000124').map((item) => item.sale.number)).toEqual(['V-000124'])

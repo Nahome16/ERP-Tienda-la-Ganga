@@ -331,9 +331,9 @@ public sealed class ReportService(
             "EFECTIVO esperado C$", "Efectivo contado C$", "Efectivo diferencia C$", "EFECTIVO esperado US$", "Efectivo contado US$", "Efectivo diferencia US$",
             "TRANSFERENCIA esperada C$", "Transferencia verificada C$", "Transferencia diferencia C$", "TRANSFERENCIA esperada US$", "Transferencia verificada US$", "Transferencia diferencia US$",
             "TARJETA esperada C$", "Tarjeta terminal C$", "Tarjeta diferencia C$", "TARJETA esperada US$", "Tarjeta terminal US$", "Tarjeta diferencia US$",
-            "Notas",
+            "Ventas principales C$", "Principal con cambios C$", "Externos con cambios C$", "Notas",
         ],
-        [11, 9, 20, 17, 17, 10, 11, 11, 8, 9, 13, 13, 17, 12, 16, 12, 16, 16, 15, 17, 17, 15, 14, 14, 14, 14, 14, 16, 16, 16, 16, 16, 16, 14, 14, 14, 14, 14, 14, 32]);
+        [11, 9, 20, 17, 17, 10, 11, 11, 8, 9, 13, 13, 17, 12, 16, 12, 16, 16, 15, 17, 17, 15, 14, 14, 14, 14, 14, 16, 16, 16, 16, 16, 16, 14, 14, 14, 14, 14, 14, 21, 25, 25, 32]);
         var first = sessions.NextRow;
         foreach (var summary in summaries)
         {
@@ -352,7 +352,7 @@ public sealed class ReportService(
                 summary.ExpectedTransferUsd, session.CountedTransferUsd, summary.DifferenceTransferUsd,
                 summary.ExpectedCardNio, session.CountedCardNio, summary.DifferenceCardNio,
                 summary.ExpectedCardUsd, session.CountedCardUsd, summary.DifferenceCardUsd,
-                session.ClosingNotes);
+                totals.MainSalesNio, totals.MainTotalNio, totals.ExternalTotalNio, session.ClosingNotes);
         }
 
         sessions.FinishTable(first);
@@ -366,8 +366,9 @@ public sealed class ReportService(
             "EFECTIVO esperado C$", "Efectivo contado C$", "Efectivo diferencia C$", "EFECTIVO esperado US$", "Efectivo contado US$", "Efectivo diferencia US$",
             "TRANSFERENCIA esperada C$", "Transferencia verificada C$", "TRANSFERENCIA esperada US$", "Transferencia verificada US$",
             "TARJETA esperada C$", "Tarjeta terminal C$", "TARJETA esperada US$", "Tarjeta terminal US$", "Cajas abiertas",
+            "Ventas principales C$", "Principal con cambios C$", "Externos con cambios C$",
         ],
-        [11, 8, 8, 9, 13, 17, 12, 16, 12, 16, 16, 15, 17, 17, 15, 14, 14, 14, 14, 14, 16, 16, 16, 16, 14, 14, 14, 14, 13], freeze: false);
+        [11, 8, 8, 9, 13, 17, 12, 16, 12, 16, 16, 15, 17, 17, 15, 14, 14, 14, 14, 14, 16, 16, 16, 16, 14, 14, 14, 14, 13, 21, 25, 25], freeze: false);
         first = days.NextRow;
         foreach (var day in summaries.GroupBy(summary => BusinessTime.ToBusinessDate(summary.Session.OpenedAtUtc)).OrderBy(group => group.Key))
         {
@@ -389,7 +390,7 @@ public sealed class ReportService(
                 day.Sum(s => s.ExpectedTransferUsd), Verified(s => s.Session.CountedTransferUsd),
                 day.Sum(s => s.ExpectedCardNio), Verified(s => s.Session.CountedCardNio),
                 day.Sum(s => s.ExpectedCardUsd), Verified(s => s.Session.CountedCardUsd),
-                open);
+                open, day.Sum(s => s.Totals.MainSalesNio), day.Sum(s => s.Totals.MainTotalNio), day.Sum(s => s.Totals.ExternalTotalNio));
         }
 
         days.FinishTable(first);
@@ -403,6 +404,27 @@ public sealed class ReportService(
                      .OrderByDescending(bank => bank.TotalNio))
         {
             banks.Row(bank.Bank, bank.TotalNio, bank.TotalUsd);
+        }
+
+        if (summaries.Any(summary => summary.Totals.ExternalPartners.Count > 0))
+        {
+            var partners = new XlsxSheet(workbook, "Socios externos");
+            partners.Title("Separación por socio externo", "Importes equivalentes en C$. El arqueo incluye todos los cobros una sola vez.");
+            partners.Header(
+                ["Fecha", "Caja", "Apertura", "Socio", "Ventas", "Cambios", "Efectivo neto", "Transferencias", "Tarjeta", "Compensación", "Total del socio"],
+                [12, 12, 18, 30, 15, 15, 17, 18, 15, 18, 18]);
+            first = partners.NextRow;
+            foreach (var summary in summaries)
+            {
+                foreach (var partner in summary.Totals.ExternalPartners)
+                {
+                    partners.Row(BusinessTime.ToBusinessDate(summary.Session.OpenedAtUtc), summary.Session.RegisterName,
+                        Local(summary.Session.OpenedAtUtc), partner.PartnerName, partner.SalesNio, partner.ExchangeNio,
+                        partner.CashNio, partner.TransferNio, partner.CardNio, partner.CompensationNio, partner.TotalNio);
+                }
+            }
+
+            partners.FinishTable(first);
         }
 
         return Result.Ok(Save(workbook, $"cierres_de_caja_{Iso(fromDate)}_a_{Iso(toDate)}.xlsx"));

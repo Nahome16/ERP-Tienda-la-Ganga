@@ -347,15 +347,19 @@ public sealed class CashService(
             exchangeCharges - exchangeRefunds,
             exchangeCashNet,
             exchangeTransferNet,
-            exchangeCardNet);
+            exchangeCardNet)
+        {
+            ExternalPartners = PartnerClosing.Calculate(confirmed, productExchanges),
+        };
     }
 
     private async Task<IReadOnlyList<Sale>> LoadSalesAsync(Guid[] sessionIds, CancellationToken cancellationToken) =>
         await dbContext.Sales.AsNoTracking().Include(sale => sale.Payments)
+            .Include(sale => sale.ExternalShares).AsSplitQuery()
             .Where(sale => sessionIds.Contains(sale.CashSessionId)).ToListAsync(cancellationToken);
 
     private async Task<IReadOnlyList<SaleExchange>> LoadExchangesAsync(Guid[] sessionIds, CancellationToken cancellationToken) =>
-        await dbContext.SaleExchanges.AsNoTracking()
+        await dbContext.SaleExchanges.AsNoTracking().Include(exchange => exchange.ExternalShares)
             .Where(exchange => exchange.CashSessionId != null && sessionIds.Contains(exchange.CashSessionId.Value))
             .ToListAsync(cancellationToken);
 

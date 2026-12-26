@@ -89,6 +89,12 @@ public sealed class SaleExchange
 
     public IReadOnlyCollection<SaleExchangeLine> Lines => _lines;
 
+    private readonly List<ExternalShare> _externalShares = [];
+
+    public IReadOnlyCollection<ExternalShare> ExternalShares => _externalShares;
+
+    public void AddExternalShare(ExternalShare share) => _externalShares.Add(share);
+
     public void AddLine(SaleExchangeLine line) => _lines.Add(line);
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

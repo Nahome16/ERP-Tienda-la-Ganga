@@ -294,7 +294,7 @@ export function SalesPanel({ session, entries, online, syncing, onPrint, onRetry
                 <li key={`${line.variantId}-${line.unitPrice}`}>{line.quantity} × {line.productName} ({line.sizeName} / {line.colorName}) — {formatNio(line.lineTotalNio)}</li>
               ))}
             </ul>
-            {detail.sale.shipping && <p className="pv-note">Envío {formatNio(detail.sale.shipping.costNio)} a {detail.sale.shipping.destination}</p>}
+            {detail.sale.shipping && <p className="pv-note">Delivery {detail.sale.shipping.kind === 'External' ? 'externo' : 'interno'} de {formatNio(detail.sale.shipping.costNio)} a {detail.sale.shipping.destination}</p>}
             <ul>
               {detail.sale.payments.map((payment, index) => (
                 <li key={payment.id ?? `${payment.method}-${index}`}>

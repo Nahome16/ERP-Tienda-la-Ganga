@@ -198,6 +198,8 @@ public sealed class ExchangeService : IExchangeService
         var sale = await dbContext.Sales
             .FromSqlInterpolated($"SELECT * FROM sales.sales WHERE \"Id\" = {request.SaleId} FOR UPDATE")
             .Include(candidate => candidate.Lines)
+            .Include(candidate => candidate.ExternalShares)
+            .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
         if (sale is null)
         {
@@ -405,8 +407,31 @@ public sealed class ExchangeService : IExchangeService
 
             // Las unidades devueltas vuelven a su entrada; las entregadas salen de la más antigua (PEPS),
             // y quedan ligadas a la misma línea de venta para que el socio reciba lo cobrado.
-            await lots.ReturnFromSaleLineAsync(line.Id, line.VariantId, item.Quantity, cancellationToken);
-            await lots.ConsumeAsync(target.Id, item.Quantity, AllocationKind.Sale, sale.Id, line.Id, now, cancellationToken);
+            var restored = await lots.ReturnFromSaleLineAsync(line.Id, line.VariantId, item.Quantity, cancellationToken);
+            var issued = await lots.ConsumeAsync(target.Id, item.Quantity, AllocationKind.Sale, sale.Id, line.Id, now, cancellationToken);
+            if (request.Kind == SaleExchangeKind.Product)
+            {
+                // La devolución usa el dueño de la venta original, incluso si se reclasificó su lote.
+                foreach (var (allocationId, quantity) in restored)
+                {
+                    var original = sale.ExternalShares.SingleOrDefault(row => row.AllocationId == allocationId);
+                    if (original is not null)
+                    {
+                        exchange.AddExternalShare(new ExternalShare(null, exchange.Id, sale.Number, allocationId,
+                            original.PartnerId, original.PartnerName, line.ProductName, -quantity, -quantity * creditPerUnit));
+                    }
+                }
+
+                var owners = await lots.ExternalOwnersAsync(issued, cancellationToken);
+                foreach (var allocation in issued)
+                {
+                    if (allocation.LotId is { } lotId && owners.TryGetValue(lotId, out var owner))
+                    {
+                        exchange.AddExternalShare(new ExternalShare(null, exchange.Id, sale.Number, allocation.Id,
+                            owner.Id, owner.Name, target.ProductName, allocation.Quantity, allocation.Quantity * newUnitPrice));
+                    }
+                }
+            }
 
             exchange.AddLine(new SaleExchangeLine(
                 Guid.NewGuid(),

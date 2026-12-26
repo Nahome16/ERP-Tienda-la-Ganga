@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CircleAlert, CircleCheck, Printer, TriangleAlert } from 'lucide-react'
 import type { CashSession, CashSummary, CashTotals } from '../lib/apiTypes'
+import { PartnerBreakdown } from '../components/PartnerBreakdown'
 import { cashDrawerBreakdown } from '../lib/cashDrawer'
 import { formatNio, formatUsd, round2 } from '../lib/money'
 import { channelLabel, formatDateTime } from './format'
@@ -259,10 +260,11 @@ export function CloseCashModal({
           <p className="pv-note">{summary.session.registerName} · {formatDateTime(summary.session.openedAtUtc)} → {summary.session.closedAtUtc ? formatDateTime(summary.session.closedAtUtc) : ''}</p>
           <CashOpeningCard summary={summary} />
           <ReconTable rows={reconciliationRows(summary)} />
+          <PartnerBreakdown totals={totals} />
           {summary.session.closingNotes && <p className="pv-note">Notas: {summary.session.closingNotes}</p>}
           <div className="pv-summary-grid">
             <section>
-              <h3>Ventas</h3>
+              <h3>{totals.externalPartners?.length ? 'Ventas de toda la caja' : 'Ventas'}</h3>
               <Row label="Ventas realizadas">{totals.salesCount}</Row>
               <Row label="Anuladas">{totals.voidedCount} · {formatNio(totals.voidedTotalNio)}</Row>
               <Row label="Venta bruta">{formatNio(totals.grossTotalNio)}</Row>
@@ -368,6 +370,8 @@ export function CloseCashModal({
           <div className="pv-summary">
             <p className="pv-note">Revisá el resumen. Lo esperado lo calcula el sistema; lo verificado es lo que escribiste.</p>
             {exp && <CashOpeningCard summary={exp} />}
+            {exp && <DeliveryRows totals={exp.totals} />}
+            {exp && <PartnerBreakdown totals={exp.totals} />}
             <ReconTable rows={rows} />
             {hasDifferences && <p className="pv-banner pv-banner-warn"><CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" /><span>Hay diferencias. Podés revisar los montos o cerrar igual y dejar una nota.</span></p>}
             {notes.trim() && <p className="pv-note">Notas: {notes.trim()}</p>}

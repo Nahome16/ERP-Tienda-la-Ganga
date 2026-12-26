@@ -116,7 +116,13 @@ public sealed record CashTotalsDto(
     decimal ExchangeNetNio = 0,
     decimal ExchangeCashNetNio = 0,
     decimal ExchangeTransferNetNio = 0,
-    decimal ExchangeCardNetNio = 0);
+    decimal ExchangeCardNetNio = 0)
+{
+    public IReadOnlyList<PartnerClosingDto> ExternalPartners { get; init; } = [];
+    public decimal ExternalTotalNio => ExternalPartners.Sum(row => row.TotalNio);
+    public decimal MainSalesNio => NetTotalNio - ExternalPartners.Sum(row => row.SalesNio);
+    public decimal MainTotalNio => NetTotalNio + ExchangeNetNio - ExternalTotalNio;
+}
 
 public sealed record CashSummaryDto(
     CashSessionDto Session,

@@ -57,17 +57,18 @@ export function PartnersPanel({ partners, loading, error, onRetry, canManage, on
           <table className="adm-table" aria-label="Lista de socios">
             <thead>
               <tr>
-                <th>Nombre</th><th>Teléfono</th><th>Notas</th><th>Estado</th>
+                <th>Nombre</th><th>Tipo</th><th>Teléfono</th><th>Notas</th><th>Estado</th>
                 {canManage && <th className="actions-col"><span className="visually-hidden">Acciones</span></th>}
               </tr>
             </thead>
             <tbody>
               {visible.length === 0 && (
-                <tr><td colSpan={canManage ? 5 : 4} className="adm-empty">{partners.length === 0 ? 'Todavía no hay socios. Creá el primero con «Nuevo socio».' : 'No hay socios activos.'}</td></tr>
+                <tr><td colSpan={canManage ? 6 : 5} className="adm-empty">{partners.length === 0 ? 'Todavía no hay socios. Creá el primero con «Nuevo socio».' : 'No hay socios activos.'}</td></tr>
               )}
               {visible.map((partner) => (
                 <tr key={partner.id} className={partner.isActive ? undefined : 'inactive-row'}>
                   <td><strong>{partner.name}</strong></td>
+                  <td>{partner.isExternal ? 'Externo' : 'Interno'}</td>
                   <td>{partner.phone || '—'}</td>
                   <td className="inv-notes">{partner.notes || '—'}</td>
                   <td><Tag tone={partner.isActive ? 'ok' : 'neutral'}>{partner.isActive ? 'Activo' : 'Inactivo'}</Tag></td>
@@ -107,6 +108,7 @@ export function PartnerDialog({ partner, onClose, onSaved }: { partner: Partner 
   const id = useId()
   const [name, setName] = useState(partner?.name ?? '')
   const [phone, setPhone] = useState(partner?.phone ?? '')
+  const [isExternal, setIsExternal] = useState(partner?.isExternal ?? false)
   const [notes, setNotes] = useState(partner?.notes ?? '')
   const [busy, setBusy] = useState(false)
   const [nameError, setNameError] = useState<string | null>(null)
@@ -119,7 +121,7 @@ export function PartnerDialog({ partner, onClose, onSaved }: { partner: Partner 
     setNameError(null)
     setError(null)
     setBusy(true)
-    const input = { name: cleanName, phone: phone.trim() || null, notes: notes.trim() || null }
+    const input = { name: cleanName, phone: phone.trim() || null, notes: notes.trim() || null, isExternal }
     try {
       const saved = partner ? await updatePartner(partner, { ...input, isActive: partner.isActive }) : await createPartner(input)
       onSaved(saved, partner === null)
@@ -149,6 +151,14 @@ export function PartnerDialog({ partner, onClose, onSaved }: { partner: Partner 
           <span>Nombre</span>
           <input value={name} maxLength={120} required onChange={(event) => setName(event.target.value)} data-autofocus aria-invalid={nameError ? true : undefined} aria-describedby={nameError ? `${id}-name` : undefined} />
           {nameError && <small id={`${id}-name`} className="err" role="alert">{nameError}</small>}
+        </label>
+        <label className="adm-field">
+          <span>Tipo de socio</span>
+          <select value={isExternal ? 'external' : 'internal'} onChange={(event) => setIsExternal(event.target.value === 'external')}>
+            <option value="internal">Interno · ventas principales</option>
+            <option value="external">Externo · separar al cierre</option>
+          </select>
+          <small>Se aplica a las próximas ventas de sus lotes. Los cierres anteriores se conservan.</small>
         </label>
         <label className="adm-field">
           <span>Teléfono (opcional)</span>

@@ -95,6 +95,8 @@ describe('venta local', () => {
     expect(sale.changeNio).toBe(0)
     expect(sale.shipping?.destination).toBe('Masaya, frente al parque')
     expect(sale.shipping?.kind).toBe('External')
+    const legacy = buildSaleRequest({ ...base, shipping: { costNio: 80, destination: 'Masaya', recipient: null, phone: null, carrier: null } })
+    expect(legacy.shipping?.kind).toBe('Internal')
 
     const noDestination = buildSaleRequest({ ...base, shipping: { costNio: 80, destination: '  ', recipient: null, phone: null, carrier: null } })
     expect(noDestination.shipping).toBeNull()

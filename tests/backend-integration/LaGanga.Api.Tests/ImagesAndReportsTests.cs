@@ -198,12 +198,13 @@ public sealed class ImagesAndReportsTests(CatalogApiFixture fixture) : IClassFix
             Assert.Equal(["Resumen", "Ventas", "Detalle", "Pagos"], workbook.Worksheets.Select(sheet => sheet.Name).ToArray());
             var summary = workbook.Worksheet("Resumen");
             var total = summary.CellsUsed().First(cell => cell.GetString() == "TOTAL VENDIDO C$").CellRight().GetDouble();
-            Assert.True(total >= 900);
+            Assert.Equal(900d, total);
             Assert.Contains(workbook.Worksheet("Ventas").CellsUsed(), cell => cell.GetString().StartsWith("V-", StringComparison.Ordinal));
             Assert.Contains(workbook.Worksheet("Detalle").CellsUsed(), cell => cell.GetString().Contains("Jeans para reporte", StringComparison.Ordinal));
             Assert.Contains(workbook.Worksheet("Pagos").CellsUsed(), cell => cell.GetString() == "BAC");
             Assert.Contains(workbook.Worksheet("Ventas").CellsUsed(), cell => cell.GetString() == "Masaya, frente al parque central");
-            Assert.Contains(summary.CellsUsed(), cell => cell.GetString().StartsWith("Envíos cobrados", StringComparison.Ordinal));
+            Assert.Equal(80d, summary.CellsUsed().Single(cell => cell.GetString() == "Delivery externo (1) C$").CellRight().GetDouble());
+            Assert.Contains(workbook.Worksheet("Ventas").CellsUsed(), cell => cell.GetString() == "Externo");
         }
 
         var adminStock = await DownloadAsync(fixture.Admin, "/api/v1/reports/inventory");
@@ -231,6 +232,12 @@ public sealed class ImagesAndReportsTests(CatalogApiFixture fixture) : IClassFix
         using (var workbook = new XLWorkbook(new MemoryStream(cashFile.Bytes)))
         {
             Assert.Equal(["Cierres por caja", "Consolidado por día", "Transferencias por banco"], workbook.Worksheets.Select(sheet => sheet.Name).ToArray());
+            foreach (var sheet in workbook.Worksheets.Take(2))
+            {
+                Assert.Equal(900d, sheet.CellsUsed().Single(cell => cell.GetString() == "TOTAL VENDIDO C$").CellBelow().GetDouble());
+                Assert.Equal(1d, sheet.CellsUsed().Single(cell => cell.GetString() == "Delivery externo cant.").CellBelow().GetDouble());
+                Assert.Equal(80d, sheet.CellsUsed().Single(cell => cell.GetString() == "Delivery externo C$").CellBelow().GetDouble());
+            }
             Assert.Contains(workbook.Worksheet("Transferencias por banco").CellsUsed(), cell => cell.GetString() == "BAC");
         }
 

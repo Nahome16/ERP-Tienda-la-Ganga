@@ -4,6 +4,7 @@ import type { CashSummary, Exchange, Sale, StoreSettings } from '../lib/apiTypes
 import { cashDrawerBreakdown } from '../lib/cashDrawer'
 import { formatNio, formatUsd } from '../lib/money'
 import { diffText, reconciliationRows, visibleRows } from '../pos/reconcile'
+import { PartnerBreakdown } from './PartnerBreakdown'
 import { ReceiptBarcode } from './ReceiptBarcode'
 import { ReceiptLogo } from './ReceiptLogo'
 import './receipt.css'
@@ -205,6 +206,8 @@ export function CashSummarySheet({ summary, storeName }: CashSummaryProps) {
       <div className="receipt-row"><span>Apertura</span><span>{formatStamp(session.openedAtUtc)}</span></div>
       <div className="receipt-row"><span>Cierre</span><span>{formatStamp(session.closedAtUtc)}</span></div>
       <hr className="receipt-rule" />
+      <PartnerBreakdown totals={totals} print />
+      {Boolean(totals.externalPartners?.length) && <div className="receipt-center"><strong>VENTAS DE TODA LA CAJA</strong></div>}
       <div className="receipt-row"><span>Ventas</span><span>{totals.salesCount}</span></div>
       <div className="receipt-row"><span>Anuladas</span><span>{totals.voidedCount} ({formatNio(totals.voidedTotalNio)})</span></div>
       <div className="receipt-row"><span>Venta bruta</span><span>{formatNio(totals.grossTotalNio)}</span></div>
@@ -214,8 +217,8 @@ export function CashSummarySheet({ summary, storeName }: CashSummaryProps) {
         <>
           <hr className="receipt-rule" />
           <div className="receipt-center"><strong>DELIVERY (SEPARADO DE VENTAS)</strong></div>
-          {(totals.internalDeliveryCount ?? 0) > 0 && <div className="receipt-row"><span>Interno ({totals.internalDeliveryCount})</span><span>{formatNio(totals.internalDeliveryTotalNio ?? 0)}</span></div>}
-          {(totals.externalDeliveryCount ?? 0) > 0 && <div className="receipt-row"><span>Externo ({totals.externalDeliveryCount})</span><span>{formatNio(totals.externalDeliveryTotalNio ?? 0)}</span></div>}
+          {(totals.internalDeliveryCount ?? 0) > 0 && <div className="receipt-row"><span>Delivery interno ({totals.internalDeliveryCount})</span><span>{formatNio(totals.internalDeliveryTotalNio ?? 0)}</span></div>}
+          {(totals.externalDeliveryCount ?? 0) > 0 && <div className="receipt-row"><span>Delivery externo ({totals.externalDeliveryCount})</span><span>{formatNio(totals.externalDeliveryTotalNio ?? 0)}</span></div>}
           <div className="receipt-row receipt-total"><span>TOTAL DELIVERY</span><span>{formatNio(totals.shippingTotalNio ?? 0)}</span></div>
         </>
       )}
@@ -223,7 +226,7 @@ export function CashSummarySheet({ summary, storeName }: CashSummaryProps) {
         <>
           <div className="receipt-row"><span>Diferencias cobradas ({totals.productExchangeCount})</span><span>+{formatNio(totals.exchangeChargesNio ?? 0)}</span></div>
           {(totals.exchangeRefundsNio ?? 0) > 0 && <div className="receipt-row"><span>Diferencias devueltas</span><span>−{formatNio(totals.exchangeRefundsNio ?? 0)}</span></div>}
-          <div className="receipt-row receipt-total"><span>INGRESO NETO CON CAMBIOS</span><span>{formatNio(totals.netTotalNio + (totals.exchangeNetNio ?? 0))}</span></div>
+          <div className="receipt-row receipt-total"><span>VENTAS + DIFERENCIAS</span><span>{formatNio(totals.netTotalNio + (totals.exchangeNetNio ?? 0))}</span></div>
         </>
       )}
       <hr className="receipt-rule" />

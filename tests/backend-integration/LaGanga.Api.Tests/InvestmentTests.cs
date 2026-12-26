@@ -14,6 +14,43 @@ public sealed class InvestmentTests(CatalogApiFixture fixture) : IClassFixture<C
     private sealed record Seller(HttpClient Client, string Csrf);
 
     [PostgresFact]
+    public async Task OneDrawerSeparatesOnlyExternalLotsAndKeepsTheOriginalClassification()
+    {
+        var suffix = Interlocked.Increment(ref _counter);
+        var internalId = await CreatePartnerAsync($"Interno {suffix}");
+        var external = await PostAsync(fixture.Admin, fixture.AdminCsrf, "/api/v1/investment/partners",
+            new { name = $"Externo {suffix}", isExternal = true }, HttpStatusCode.Created);
+        var externalId = external.GetProperty("id").GetGuid();
+        Assert.True(external.GetProperty("isExternal").GetBoolean());
+
+        var product = await CreateProductAsync($"Lotes mixtos {suffix}", 300m, quantity: 1, cost: 100m, partnerId: internalId);
+        var variantId = product.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        _ = await PostAsync(fixture.Admin, fixture.AdminCsrf, "/api/v1/inventory/adjustments",
+            new { variantId, kind = "Entry", delta = 2, reason = "Socio externo", partnerId = externalId, unitCost = 120m });
+        var seller = await CreateSellerAsync();
+        var session = await OpenCashAsync(seller);
+        var sale = await PostSaleAsync(seller, session, variantId, 3, 300m, new { type = "Percent", value = 10m }, 1000m);
+        Assert.DoesNotContain($"Externo {suffix}", sale.GetRawText(), StringComparison.Ordinal);
+        var preview = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{session}/summary");
+        Assert.Equal(810m, preview.GetProperty("expectedCashNio").GetDecimal());
+        var totals = preview.GetProperty("totals");
+        Assert.Equal(270m, totals.GetProperty("mainSalesNio").GetDecimal());
+        Assert.Equal(540m, totals.GetProperty("externalTotalNio").GetDecimal());
+        var partner = Assert.Single(totals.GetProperty("externalPartners").EnumerateArray());
+        Assert.Equal(externalId, partner.GetProperty("partnerId").GetGuid());
+        Assert.Equal(540m, partner.GetProperty("cashNio").GetDecimal());
+        Assert.Equal(1, totals.GetProperty("salesCount").GetInt32());
+
+        var close = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{session}/close",
+            new { countedCashNio = 810m, countedCashUsd = 0m });
+        Assert.Equal(0m, close.GetProperty("differenceCashNio").GetDecimal());
+        _ = await PutAsync(fixture.Admin, fixture.AdminCsrf, $"/api/v1/investment/partners/{externalId}",
+            new { name = $"Reclasificado {suffix}", isExternal = false });
+        var reprint = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{session}/summary");
+        Assert.Equal(totals.GetRawText(), reprint.GetProperty("totals").GetRawText());
+    }
+
+    [PostgresFact]
     public async Task SalesConsumeTheOldestEntryFirstAndProfitIsAttributedToEachPartner()
     {
         var suffix = Interlocked.Increment(ref _counter);

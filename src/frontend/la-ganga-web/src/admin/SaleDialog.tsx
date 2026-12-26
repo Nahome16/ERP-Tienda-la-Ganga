@@ -151,7 +151,7 @@ export function SaleDialog({ sale, user, onClose, onChanged }: {
             {sale.customerName && <Row label="Cliente">{sale.customerName}</Row>}
             {sale.shipping && (
               <>
-                <Row label="Envío">{sale.shipping.costNio > 0 ? formatNio(sale.shipping.costNio) : 'Gratis'}</Row>
+                <Row label={sale.shipping.kind === 'External' ? 'Delivery externo' : 'Delivery interno'}>{sale.shipping.costNio > 0 ? formatNio(sale.shipping.costNio) : 'Gratis'}</Row>
                 <Row label="Destino">{sale.shipping.destination}</Row>
                 {sale.shipping.recipient && <Row label="Recibe">{sale.shipping.recipient}</Row>}
                 {sale.shipping.phone && <Row label="Teléfono">{sale.shipping.phone}</Row>}

@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom'
+import { PartnerBreakdown } from '../components/PartnerBreakdown'
 import { useEffect } from 'react'
 import type { CashTotals } from '../lib/apiTypes'
 import type { CashDrawerBreakdown } from '../lib/cashDrawer'
@@ -47,7 +48,8 @@ export function CashSlip({ data }: { data: SlipData }) {
           <hr className="slip-rule" />
         </>
       )}
-      <h2>Ventas</h2>
+      <PartnerBreakdown totals={totals} print />
+      <h2>{totals.externalPartners?.length ? 'Ventas de toda la caja' : 'Ventas'}</h2>
       <Row label="Ventas" value={String(totals.salesCount)} />
       <Row label="Anuladas" value={`${totals.voidedCount} (${formatNio(totals.voidedTotalNio)})`} />
       <Row label="Total bruto" value={formatNio(totals.grossTotalNio)} />
@@ -57,8 +59,8 @@ export function CashSlip({ data }: { data: SlipData }) {
         <>
           <hr className="slip-rule" />
           <h2>Delivery (separado de ventas)</h2>
-          {(totals.internalDeliveryCount ?? 0) > 0 && <Row label={`Interno (${totals.internalDeliveryCount})`} value={formatNio(totals.internalDeliveryTotalNio ?? 0)} />}
-          {(totals.externalDeliveryCount ?? 0) > 0 && <Row label={`Externo (${totals.externalDeliveryCount})`} value={formatNio(totals.externalDeliveryTotalNio ?? 0)} />}
+          {(totals.internalDeliveryCount ?? 0) > 0 && <Row label={`Delivery interno (${totals.internalDeliveryCount})`} value={formatNio(totals.internalDeliveryTotalNio ?? 0)} />}
+          {(totals.externalDeliveryCount ?? 0) > 0 && <Row label={`Delivery externo (${totals.externalDeliveryCount})`} value={formatNio(totals.externalDeliveryTotalNio ?? 0)} />}
           <div className="slip-row slip-total"><span>TOTAL DELIVERY</span><span>{formatNio(totals.shippingTotalNio ?? 0)}</span></div>
         </>
       )}

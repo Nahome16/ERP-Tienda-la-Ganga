@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import type { SaleShipping } from '../lib/apiTypes'
+import type { DeliveryKind, SaleShipping } from '../lib/apiTypes'
 import { formatNio } from '../lib/money'
 import { Modal } from './Modal'
 import { parseAmount } from './payments'
@@ -18,7 +18,7 @@ export function ShippingModal({ initial, onSave, onRemove, onCancel }: ShippingM
   const [recipient, setRecipient] = useState(initial?.recipient ?? '')
   const [phone, setPhone] = useState(initial?.phone ?? '')
   const [carrier, setCarrier] = useState(initial?.carrier ?? '')
-  const [kind, setKind] = useState<'Internal' | 'External'>(initial?.kind === 'External' ? 'External' : 'Internal')
+  const [kind, setKind] = useState<DeliveryKind>(initial?.kind ?? 'Internal')
   const [error, setError] = useState<string | null>(null)
   const costNio = cost.trim() === '' ? 0 : parseAmount(cost)
 
@@ -66,8 +66,8 @@ export function ShippingModal({ initial, onSave, onRemove, onCancel }: ShippingM
         <fieldset className="pv-shipping-kind">
           <legend>Tipo de delivery</legend>
           <div className="pv-seg">
-            <button type="button" className={kind === 'Internal' ? 'is-active' : undefined} onClick={() => setKind('Internal')}>Delivery interno</button>
-            <button type="button" className={kind === 'External' ? 'is-active' : undefined} onClick={() => setKind('External')}>Delivery externo</button>
+            <button type="button" aria-pressed={kind === 'Internal'} className={kind === 'Internal' ? 'is-active' : undefined} onClick={() => setKind('Internal')}>Delivery interno</button>
+            <button type="button" aria-pressed={kind === 'External'} className={kind === 'External' ? 'is-active' : undefined} onClick={() => setKind('External')}>Delivery externo</button>
           </div>
           <small>{kind === 'External' ? 'Servicio realizado por una persona o empresa externa.' : 'Servicio realizado por el delivery propio de la tienda.'}</small>
         </fieldset>

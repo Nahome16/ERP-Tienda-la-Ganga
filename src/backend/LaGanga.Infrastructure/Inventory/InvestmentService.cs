@@ -45,9 +45,9 @@ public sealed class InvestmentService(
             return Result.Fail<PartnerDto>(ServiceErrorKind.Conflict, "duplicate_name", "Ya existe un socio con ese nombre.", "name");
         }
 
-        var partner = new Partner(Guid.NewGuid(), name, input.Phone, input.Notes, actor.UserId, DateTimeOffset.UtcNow);
+        var partner = new Partner(Guid.NewGuid(), name, input.Phone, input.Notes, actor.UserId, DateTimeOffset.UtcNow, input.IsExternal ?? false);
         dbContext.Partners.Add(partner);
-        audit.Add(actor.UserId, "investment.partner_saved", "Partner", partner.Id.ToString(), $"Socio «{partner.Name}» creado.");
+        audit.Add(actor.UserId, "investment.partner_saved", "Partner", partner.Id.ToString(), $"Socio «{partner.Name}» creado como {(partner.IsExternal ? "externo" : "interno")}.");
         try
         {
             await dbContext.SaveChangesAsync(cancellationToken);
@@ -84,8 +84,8 @@ public sealed class InvestmentService(
             return Result.Fail<PartnerDto>(ServiceErrorKind.Conflict, "duplicate_name", "Ya existe un socio con ese nombre.", "name");
         }
 
-        partner.Update(name, input.Phone, input.Notes, input.IsActive ?? partner.IsActive);
-        audit.Add(actor.UserId, "investment.partner_saved", "Partner", partner.Id.ToString(), $"Socio «{partner.Name}» actualizado ({(partner.IsActive ? "activo" : "inactivo")}).");
+        partner.Update(name, input.Phone, input.Notes, input.IsActive ?? partner.IsActive, input.IsExternal);
+        audit.Add(actor.UserId, "investment.partner_saved", "Partner", partner.Id.ToString(), $"Socio «{partner.Name}» actualizado ({(partner.IsActive ? "activo" : "inactivo")}, {(partner.IsExternal ? "externo" : "interno")}).");
         try
         {
             await dbContext.SaveChangesAsync(cancellationToken);
@@ -402,7 +402,7 @@ public sealed class InvestmentService(
     }
 
     private static PartnerDto Map(Partner partner) =>
-        new(partner.Id, partner.Name, partner.Phone, partner.Notes, partner.IsActive, partner.Version);
+        new(partner.Id, partner.Name, partner.Phone, partner.Notes, partner.IsActive, partner.Version, partner.IsExternal);
 
     private static ServiceError? Validate(PartnerInput input)
     {

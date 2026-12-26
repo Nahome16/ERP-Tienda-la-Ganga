@@ -90,7 +90,8 @@ internal sealed class LotService(LaGangaDbContext dbContext)
     /// Devuelve a su entrada original unidades de una línea de venta (cambio de talla).
     /// Se descuenta primero de las asignaciones más recientes de esa línea.
     /// </summary>
-    public async Task ReturnFromSaleLineAsync(Guid saleLineId, Guid variantId, int quantity, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<(Guid AllocationId, int Quantity)>> ReturnFromSaleLineAsync(
+        Guid saleLineId, Guid variantId, int quantity, CancellationToken cancellationToken)
     {
         var allocations = await dbContext.LotAllocations
             .Where(allocation => allocation.SaleLineId == saleLineId && allocation.VariantId == variantId && allocation.Kind == AllocationKind.Sale)
@@ -98,6 +99,7 @@ internal sealed class LotService(LaGangaDbContext dbContext)
             .ToListAsync(cancellationToken);
         var lotIds = allocations.Where(allocation => allocation.LotId != null).Select(allocation => allocation.LotId!.Value).Distinct().ToArray();
         var lots = await dbContext.StockLots.Where(lot => lotIds.Contains(lot.Id)).ToDictionaryAsync(lot => lot.Id, cancellationToken);
+        var returned = new List<(Guid AllocationId, int Quantity)>();
         var pending = quantity;
         foreach (var allocation in allocations)
         {
@@ -107,6 +109,7 @@ internal sealed class LotService(LaGangaDbContext dbContext)
             }
 
             var taken = Math.Min(pending, allocation.Quantity);
+            returned.Add((allocation.Id, taken));
             if (allocation.LotId is { } lotId)
             {
                 var lot = lots[lotId];
@@ -124,6 +127,19 @@ internal sealed class LotService(LaGangaDbContext dbContext)
 
             pending -= taken;
         }
+
+        return returned;
+    }
+
+    public async Task<Dictionary<Guid, Partner>> ExternalOwnersAsync(
+        IEnumerable<LotAllocation> allocations, CancellationToken cancellationToken)
+    {
+        var lotIds = allocations.Where(row => row.LotId.HasValue).Select(row => row.LotId!.Value).Distinct().ToArray();
+        return await (from lot in dbContext.StockLots.AsNoTracking()
+                      join partner in dbContext.Partners on lot.PartnerId equals partner.Id
+                      where lotIds.Contains(lot.Id) && partner.IsExternal
+                      select new { lot.Id, Partner = partner })
+            .ToDictionaryAsync(row => row.Id, row => row.Partner, cancellationToken);
     }
 
     /// <summary>

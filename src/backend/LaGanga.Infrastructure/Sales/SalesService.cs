@@ -289,9 +289,23 @@ public sealed class SalesService : ISalesService
         }
 
         // Cada línea descuenta de las entradas más antiguas (PEPS): así se sabe de qué socio fue lo vendido.
+        var allocations = new List<LotAllocation>();
         foreach (var saleLine in sale.Lines)
         {
-            await lots.ConsumeAsync(saleLine.VariantId, saleLine.Quantity, AllocationKind.Sale, sale.Id, saleLine.Id, now, cancellationToken);
+            allocations.AddRange(await lots.ConsumeAsync(
+                saleLine.VariantId, saleLine.Quantity, AllocationKind.Sale, sale.Id, saleLine.Id, now, cancellationToken));
+        }
+
+        var owners = await lots.ExternalOwnersAsync(allocations, cancellationToken);
+        var linesById = sale.Lines.ToDictionary(line => line.Id);
+        foreach (var allocation in allocations)
+        {
+            if (allocation.LotId is { } lotId && owners.TryGetValue(lotId, out var owner))
+            {
+                var line = linesById[allocation.SaleLineId!.Value];
+                sale.AddExternalShare(new ExternalShare(sale.Id, null, null, allocation.Id, owner.Id, owner.Name,
+                    line.ProductName, allocation.Quantity, allocation.Quantity * line.UnitPrice));
+            }
         }
 
         foreach (var (variantId, balance) in balances)

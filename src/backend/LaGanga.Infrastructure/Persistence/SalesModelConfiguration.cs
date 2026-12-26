@@ -63,6 +63,23 @@ public sealed class CashSessionConfiguration : IEntityTypeConfiguration<CashSess
     }
 }
 
+public sealed class ExternalShareConfiguration : IEntityTypeConfiguration<ExternalShare>
+{
+    public void Configure(EntityTypeBuilder<ExternalShare> builder)
+    {
+        builder.ToTable("external_shares", SalesSchema.Name, table =>
+            table.HasCheckConstraint("CK_external_shares_origin", """("SaleId" IS NULL) <> ("ExchangeId" IS NULL)"""));
+        builder.HasKey(row => row.Id);
+        builder.Property(row => row.Id).ValueGeneratedNever();
+        builder.Property(row => row.PartnerName).HasMaxLength(Partner.NameMaxLength);
+        builder.Property(row => row.GrossNio).HasPrecision(18, 2);
+        builder.HasOne<Partner>().WithMany().HasForeignKey(row => row.PartnerId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Sale>().WithMany(sale => sale.ExternalShares).HasForeignKey(row => row.SaleId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<SaleExchange>().WithMany(exchange => exchange.ExternalShares).HasForeignKey(row => row.ExchangeId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(row => new { row.SaleId, row.AllocationId }).IsUnique();
+    }
+}
+
 public sealed class SaleConfiguration : IEntityTypeConfiguration<Sale>
 {
     public void Configure(EntityTypeBuilder<Sale> builder)

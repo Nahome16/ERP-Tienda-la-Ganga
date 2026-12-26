@@ -7,6 +7,7 @@ import type { CurrentUser } from '../types'
 import { getConsolidated, getSettings } from '../admin/adminApi'
 import { SessionDialog } from '../admin/CashDialogs'
 import { BreakdownTables, ReconBadge, ReconciliationBlock, TenderedBreakdown } from '../admin/CashReconciliation'
+import { PartnerBreakdown } from '../components/PartnerBreakdown'
 import { PrintableCashSlip, type SlipData } from '../admin/CashSlip'
 import { printCashSlip } from '../admin/cashSlipData'
 import { addDays, formatIsoDate, formatTime, managuaToday } from '../admin/format'
@@ -94,6 +95,7 @@ export function CashView({ user }: { user: CurrentUser }) {
             </Notice>
           )}
 
+          <PartnerBreakdown totals={totals} />
           <div className="adm-kpis">
             <Kpi label="Total vendido" value={formatNio(totals.netTotalNio)} hint={`Bruto ${formatNio(totals.grossTotalNio)}`} />
             {drawer && <Kpi label="Ingreso de apertura (fondo)" value={formatNio(drawer.openingNio)} hint={`${formatUsd(drawer.openingUsd)} · separado de las ventas`} />}
@@ -132,6 +134,7 @@ export function CashView({ user }: { user: CurrentUser }) {
                         <td><Tag tone={isOpen ? 'warn' : 'ok'}>{isOpen ? 'Abierta' : 'Cerrada'}</Tag></td>
                         <td className="numeric">
                           {formatNio(item.totals.netTotalNio + (item.totals.exchangeNetNio ?? 0))}
+                          {Boolean(item.totals.externalPartners?.length) && <small className="row-sub">Principal {formatNio(item.totals.mainTotalNio ?? 0)} · externos {formatNio(item.totals.externalTotalNio ?? 0)}</small>}
                           {(item.totals.productExchangeCount ?? 0) > 0 && <small className="row-sub">Ventas {formatNio(item.totals.netTotalNio)} · cambios {formatNio(item.totals.exchangeNetNio ?? 0)}</small>}
                           {item.totals.reviewCount > 0 && <small className="row-sub adm-neg">{item.totals.reviewCount} por revisar</small>}
                         </td>

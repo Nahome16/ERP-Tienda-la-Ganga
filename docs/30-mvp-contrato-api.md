@@ -125,12 +125,25 @@ type CashTotals = {
   reviewCount: number              // ventas «Requiere revisión» sin resolver
   grossTotalNio: number            // antes de descuentos
   discountTotalNio: number
-  netTotalNio: number              // TOTAL VENDIDO (después de descuentos)
+  netTotalNio: number              // toda la mercadería después de descuentos, sin envío
+  shippingTotalNio: number
+  exchangeNetNio: number
+  exchangeCashNetNio: number
+  mainSalesNio: number             // propias e internas juntas
+  mainTotalNio: number             // principal con ajustes por cambios de producto
+  externalTotalNio: number         // suma de los saldos de los socios externos
+  externalPartners: {
+    partnerId: string; partnerName: string
+    salesNio: number; exchangeNio: number; totalNio: number
+    cashNio: number; transferNio: number; cardNio: number; compensationNio: number
+    movements: { saleNumber: number; exchangeNumber: number | null; productName: string
+      quantity: number; discountNio: number; netNio: number }[]
+  }[]
   cashNioTendered: number          // billetes C$ recibidos
   cashUsdTendered: number          // dólares recibidos (en USD)
   cashUsdEquivalentNio: number     // esos dólares convertidos a C$
   changeGivenNio: number           // cambio entregado (siempre C$)
-  cashTotalNio: number             // efectivo neto = cashNioTendered + cashUsdEquivalentNio − changeGivenNio
+  cashTotalNio: number             // cashNioTendered + cashUsdEquivalentNio − changeGivenNio + exchangeCashNetNio
   transferTotalNio: number         // equivalente en C$ (incluye las transferencias en US$)
   cardTotalNio: number             // «POS»: tarjeta con terminal externa (equivalente en C$)
   transferNioTendered: number      // transferencias recibidas en córdobas
@@ -142,12 +155,13 @@ type CashTotals = {
   transfersByBank: { bank: string; totalNio: number; totalUsd: number }[]   // totalUsd: parte recibida en US$
   byChannel: { channel: SaleChannel; salesCount: number; totalNio: number }[]
 }
-// Invariante: cashTotalNio + transferTotalNio + cardTotalNio === netTotalNio
+// mainTotalNio + externalTotalNio === netTotalNio + exchangeNetNio
+// cashTotalNio + transferTotalNio + cardTotalNio === mainTotalNio + externalTotalNio + shippingTotalNio
 
 type CashSummary = {
   session: CashSession
   totals: CashTotals
-  expectedCashNio: number          // openingFloatNio + cashNioTendered − changeGivenNio
+  expectedCashNio: number          // openingFloatNio + cashNioTendered − changeGivenNio + exchangeCashNetNio
   expectedCashUsd: number          // openingFloatUsd + cashUsdTendered
   differenceCashNio: number | null // contado − esperado (solo si está cerrada)
   differenceCashUsd: number | null
@@ -500,7 +514,7 @@ sin socio. «Sin socio» es un grupo más. Todo el módulo exige permisos que **
 Administrador**: `investment.read` (ver) e `investment.manage` (crear/editar socios y entradas).
 
 ```ts
-type Partner = { id: string; name: string; phone: string | null; notes: string | null; isActive: boolean; version: number }
+type Partner = { id: string; name: string; phone: string | null; notes: string | null; isActive: boolean; isExternal: boolean; version: number }
 
 type PartnerSummary = {            // una fila por socio y una «Sin socio» (partnerId null)
   partnerId: string | null; partnerName: string
@@ -532,8 +546,9 @@ type Lot = {
 
 - `GET /investment/partners?status=active|all` — `investment.read` → `Partner[]` (también
   alimenta los selectores al ingresar mercadería).
-- `POST /investment/partners` — `investment.manage`: `{ name, phone?, notes? }` → 201 `Partner`
-  (409 `duplicate_name`). `PUT /investment/partners/{id}`: `{ name, phone, notes, isActive }`.
+- `POST /investment/partners` — `investment.manage` admite `{ name, phone?, notes?, isExternal? }` → 201 `Partner`
+  (409 `duplicate_name`). `PUT /investment/partners/{id}` admite `{ name, phone, notes, isActive, isExternal? }`.
+  Al omitir `isExternal` se crea un socio interno o se conserva el tipo actual al editar.
 - `GET /investment/summary?from&to` (fechas `YYYY-MM-DD`, opcionales) → `InvestmentSummary`.
 - `GET /investment/breakdown?partnerId=<id>|none&from&to` → `ProductBreakdown[]`
   (sin `partnerId`: todos los socios).

@@ -166,6 +166,21 @@ Socios e inversión (solo administrador):
 - En **Socios e inversión → Gestionar socios** se crean los socios. Al ingresar
   mercadería (Inventario → Entrada, Productos o Importar) el administrador elige
   el socio, el costo y el precio de esa entrada.
+- Elegí **Interno** para incluir sus productos en las ventas principales o **Externo**
+  para separar sus cobros al cierre. Al actualizar, solo la socia existente **Nazaret**
+  queda como externa. Los demás socios quedan como internos.
+  La clasificación se guarda al registrar la operación en el servidor. Una edición
+  posterior del socio o del lote conserva el desglose de los cierres anteriores.
+- Contá todo el efectivo una sola vez, incluido el fondo. Tras el cuadre, consultá
+  **Efectivo a separar** para cada socio externo. Los importes se muestran en C$
+  equivalentes. Los cobros por transferencia y tarjeta se detallan aparte. El recibo
+  del cliente conserva su diseño y omite los datos de los socios.
+- En facturas mixtas se prorratea el descuento solo entre los productos. Los medios
+  de pago se distribuyen según el importe neto de cada parte, incluido el envío.
+  El fondo y el delivery quedan fuera de los saldos de los socios.
+- El cambio de talla no mueve dinero. En un cambio de producto se descuenta el crédito
+  reconocido al dueño original y se acredita la prenda nueva a su dueño. Solo se cobra
+  o devuelve la diferencia. La compensación entre dueños queda separada del efectivo.
 - Las ventas descuentan de la entrada más antigua (PEPS); por eso el módulo sabe
   de qué socio fue lo vendido. Las ventas anteriores a esta función no tienen socio.
 - Una venta hecha sin conexión que deje el saldo negativo queda «sin socio» hasta

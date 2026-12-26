@@ -47,7 +47,7 @@ if [[ -n "${IMAGES_CLEAR_CMD+x}" ]]; then read -r -a CLEAR_ARR <<<"$IMAGES_CLEAR
 
 # Orden: primero lo que depende de otras tablas.
 WIPE_TABLES=(
-  sales.sale_exchange_lines sales.sale_exchanges sales.sale_payments sales.sale_lines
+  sales.external_shares sales.sale_exchange_lines sales.sale_exchanges sales.sale_payments sales.sale_lines
   sales.sales sales.discount_approvals sales.cash_sessions
   inventory.lot_allocations inventory.inventory_movements inventory.stock_lots
   inventory.stock_balances inventory.product_color_barcodes inventory.product_images

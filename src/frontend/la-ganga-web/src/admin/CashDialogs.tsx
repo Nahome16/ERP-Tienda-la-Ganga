@@ -4,6 +4,7 @@ import { cashDrawerBreakdown } from '../lib/cashDrawer'
 import { formatNio, formatUsd } from '../lib/money'
 import { closeSession, getSessionSummary } from './adminApi'
 import { BreakdownTables, Difference, ReconciliationBlock, TenderedBreakdown, TotalsList } from './CashReconciliation'
+import { PartnerBreakdown } from '../components/PartnerBreakdown'
 import { PrintableCashSlip } from './CashSlip'
 import { printCashSlip, slipFromSummary } from './cashSlipData'
 import { parseDecimal } from './csv'
@@ -69,9 +70,10 @@ export function SessionDialog({ sessionId, storeName, canClose, onClose, onChang
             </p>
             {session.closingNotes && <p className="adm-help">Notas del cierre: {session.closingNotes}</p>}
 
+            <PartnerBreakdown totals={summary.totals} />
             <div className="adm-columns" style={{ marginTop: 14 }}>
               <section>
-                <h3 className="adm-card-title">Ventas y descuentos</h3>
+                <h3 className="adm-card-title">Ventas y descuentos de toda la caja</h3>
                 <TotalsList totals={summary.totals} />
               </section>
               <section>

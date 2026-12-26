@@ -689,6 +689,9 @@ namespace LaGanga.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsExternal")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -1140,6 +1143,57 @@ namespace LaGanga.Infrastructure.Persistence.Migrations
                     b.ToTable("discount_approvals", "sales");
                 });
 
+            modelBuilder.Entity("LaGanga.Domain.Sales.ExternalShare", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AllocationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ExchangeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("GrossNio")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<long?>("OriginalNumber")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("PartnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PartnerName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("SaleId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExchangeId");
+
+                    b.HasIndex("PartnerId");
+
+                    b.HasIndex("SaleId", "AllocationId")
+                        .IsUnique();
+
+                    b.ToTable("external_shares", "sales", t =>
+                        {
+                            t.HasCheckConstraint("CK_external_shares_origin", "(\"SaleId\" IS NULL) <> (\"ExchangeId\" IS NULL)");
+                        });
+                });
+
             modelBuilder.Entity("LaGanga.Domain.Sales.Sale", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1166,6 +1220,11 @@ namespace LaGanga.Infrastructure.Persistence.Migrations
                     b.Property<string>("CustomerName")
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
+
+                    b.Property<string>("DeliveryKind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<Guid?>("DiscountApprovalId")
                         .HasColumnType("uuid");
@@ -2007,6 +2066,25 @@ namespace LaGanga.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("LaGanga.Domain.Sales.ExternalShare", b =>
+                {
+                    b.HasOne("LaGanga.Domain.Sales.SaleExchange", null)
+                        .WithMany("ExternalShares")
+                        .HasForeignKey("ExchangeId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("LaGanga.Domain.Inventory.Partner", null)
+                        .WithMany()
+                        .HasForeignKey("PartnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("LaGanga.Domain.Sales.Sale", null)
+                        .WithMany("ExternalShares")
+                        .HasForeignKey("SaleId")
+                        .OnDelete(DeleteBehavior.Cascade);
+                });
+
             modelBuilder.Entity("LaGanga.Domain.Sales.Sale", b =>
                 {
                     b.HasOne("LaGanga.Domain.Sales.CashSession", "CashSession")
@@ -2138,6 +2216,8 @@ namespace LaGanga.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("LaGanga.Domain.Sales.Sale", b =>
                 {
+                    b.Navigation("ExternalShares");
+
                     b.Navigation("Lines");
 
                     b.Navigation("Payments");
@@ -2145,6 +2225,8 @@ namespace LaGanga.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("LaGanga.Domain.Sales.SaleExchange", b =>
                 {
+                    b.Navigation("ExternalShares");
+
                     b.Navigation("Lines");
                 });
 #pragma warning restore 612, 618

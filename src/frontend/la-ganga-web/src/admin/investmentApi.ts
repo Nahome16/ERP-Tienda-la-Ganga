@@ -132,7 +132,7 @@ export type LotPage = { items: Lot[]; page: number; pageSize: number; totalCount
 export const listPartners = (status: 'active' | 'all', signal?: AbortSignal) =>
   apiRequest<Partner[]>(`${v1}/investment/partners${queryString({ status })}`, { signal })
 
-export type PartnerInput = { name: string; phone: string | null; notes: string | null }
+export type PartnerInput = { name: string; phone: string | null; notes: string | null; isExternal?: boolean }
 
 export const createPartner = (input: PartnerInput) =>
   apiRequest<Partner>(`${v1}/investment/partners`, { method: 'POST', body: input })
