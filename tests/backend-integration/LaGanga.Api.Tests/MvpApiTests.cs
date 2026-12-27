@@ -943,6 +943,95 @@ public sealed class MvpApiTests(CatalogApiFixture fixture) : IClassFixture<Catal
         _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{currentSession}/close", new { countedCashNio = 120m, countedCashUsd = 0m });
     }
 
+    [PostgresFact]
+    public async Task ProductExchangeUsesTheSaleDiscountWithoutAskingTheCashier()
+    {
+        var catalogs = await LoadCatalogsAsync();
+        var original = await CreateProductAsync(catalogs, "Blusa con descuento original", 500m, [(3, 200m)]);
+        var originalVariant = original.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        var cheaper = await CreateProductAsync(catalogs, "Blusa básica más barata", 400m, [(3, 150m)]);
+        var cheaperVariant = cheaper.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        var pricier = await CreateProductAsync(catalogs, "Blusa de mayor precio", 560m, [(3, 250m)]);
+        var pricierVariant = pricier.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        var seller = await CreateSellerAsync();
+        var session = await OpenCashAsync(seller, 0m, 0m);
+
+        // La venta original tuvo 10% de descuento: la prenda se pagó a C$ 450.
+        var sold = await PostSaleAsync(seller, session, Guid.NewGuid(), [(originalVariant, 1, 500m)], new { type = "Percent", value = 10m }, null, [Pay("Cash", "NIO", 450m)]);
+        var sale = sold.GetProperty("sale");
+        var saleId = sale.GetProperty("id").GetGuid();
+
+        var lookup = await GetAsync(seller.Client, $"/api/v1/exchanges/lookup?number={sale.GetProperty("number").GetString()}");
+        var line = lookup.GetProperty("lines")[0];
+        var saleLineId = line.GetProperty("saleLineId").GetGuid();
+        // El servidor ofrece el descuento que le tocó a la prenda; el cajero no lo escribe.
+        Assert.Equal(50m, line.GetProperty("suggestedDiscountPerUnitNio").GetDecimal());
+
+        async Task<JsonElement> Exchange(Guid newVariantId, object item) =>
+            (await PostAsync(seller.Client, seller.Csrf, "/api/v1/exchanges", new
+            {
+                clientExchangeId = Guid.NewGuid(),
+                saleId,
+                cashSessionId = session,
+                kind = "Product",
+                items = new[] { item },
+                settlementMethod = "Cash",
+                approverUsername = CatalogApiFixture.AdminUsername,
+                approverPassword = CatalogApiFixture.DefaultPassword,
+            }, HttpStatusCode.Created)).GetProperty("exchange");
+
+        // Sin descuento en la solicitud: crédito 450, producto nuevo 400 → se devuelven C$ 50.
+        var automatic = await Exchange(cheaperVariant, new { saleLineId, quantity = 1, newVariantId = cheaperVariant });
+        Assert.Equal(450m, automatic.GetProperty("returnedCreditNio").GetDecimal());
+        Assert.Equal(-50m, automatic.GetProperty("differenceNio").GetDecimal());
+        Assert.Equal(50m, automatic.GetProperty("lines")[0].GetProperty("returnedDiscountPerUnitNio").GetDecimal());
+
+        // Si el producto nuevo cuesta lo mismo o más, se mantiene la regla de siempre: precio de lista, sin descuento.
+        var lookup2 = await GetAsync(seller.Client, $"/api/v1/exchanges/lookup?number={sale.GetProperty("number").GetString()}");
+        Assert.Equal(0, lookup2.GetProperty("lines")[0].GetProperty("available").GetInt32());
+        Assert.Equal(1, lookup.GetProperty("lines")[0].GetProperty("available").GetInt32());
+        var secondSale = await PostSaleAsync(seller, session, Guid.NewGuid(), [(originalVariant, 1, 500m)], new { type = "Percent", value = 10m }, null, [Pay("Cash", "NIO", 450m)]);
+        var secondSaleId = secondSale.GetProperty("sale").GetProperty("id").GetGuid();
+        var secondLookup = await GetAsync(seller.Client, $"/api/v1/exchanges/lookup?number={secondSale.GetProperty("sale").GetProperty("number").GetString()}");
+        var secondLineId = secondLookup.GetProperty("lines")[0].GetProperty("saleLineId").GetGuid();
+        var charged = (await PostAsync(seller.Client, seller.Csrf, "/api/v1/exchanges", new
+        {
+            clientExchangeId = Guid.NewGuid(),
+            saleId = secondSaleId,
+            cashSessionId = session,
+            kind = "Product",
+            items = new[] { new { saleLineId = secondLineId, quantity = 1, newVariantId = pricierVariant } },
+            settlementMethod = "Cash",
+            approverUsername = CatalogApiFixture.AdminUsername,
+            approverPassword = CatalogApiFixture.DefaultPassword,
+        }, HttpStatusCode.Created)).GetProperty("exchange");
+        Assert.Equal(500m, charged.GetProperty("returnedCreditNio").GetDecimal());
+        Assert.Equal(60m, charged.GetProperty("differenceNio").GetDecimal());
+        Assert.Equal(0m, charged.GetProperty("lines")[0].GetProperty("returnedDiscountPerUnitNio").GetDecimal());
+
+        // Un valor explícito (autorizado por el administrador) sigue mandando sobre el automático.
+        var thirdSale = await PostSaleAsync(seller, session, Guid.NewGuid(), [(originalVariant, 1, 500m)], new { type = "Percent", value = 10m }, null, [Pay("Cash", "NIO", 450m)]);
+        var thirdLookup = await GetAsync(seller.Client, $"/api/v1/exchanges/lookup?number={thirdSale.GetProperty("sale").GetProperty("number").GetString()}");
+        var overridden = (await PostAsync(seller.Client, seller.Csrf, "/api/v1/exchanges", new
+        {
+            clientExchangeId = Guid.NewGuid(),
+            saleId = thirdSale.GetProperty("sale").GetProperty("id").GetGuid(),
+            cashSessionId = session,
+            kind = "Product",
+            items = new[] { new { saleLineId = thirdLookup.GetProperty("lines")[0].GetProperty("saleLineId").GetGuid(), quantity = 1, newVariantId = cheaperVariant, returnedDiscountPerUnitNio = 20m } },
+            settlementMethod = "Cash",
+            approverUsername = CatalogApiFixture.AdminUsername,
+            approverPassword = CatalogApiFixture.DefaultPassword,
+        }, HttpStatusCode.Created)).GetProperty("exchange");
+        Assert.Equal(480m, overridden.GetProperty("returnedCreditNio").GetDecimal());
+        Assert.Equal(-80m, overridden.GetProperty("differenceNio").GetDecimal());
+
+        // Ventas 3 × C$ 450, y de diferencias: −50 + 60 − 80 = −70 → efectivo esperado C$ 1,280.
+        var summary = await GetAsync(seller.Client, $"/api/v1/cash/sessions/{session}/summary");
+        Assert.Equal(1280m, summary.GetProperty("expectedCashNio").GetDecimal());
+        _ = await PostAsync(seller.Client, seller.Csrf, $"/api/v1/cash/sessions/{session}/close", new { countedCashNio = 1280m, countedCashUsd = 0m });
+    }
+
     // ---------------------------------------------------------------- ayudas
 
     private static object Pay(string method, string currency, decimal amount, decimal? rate = null, string? bank = null) =>

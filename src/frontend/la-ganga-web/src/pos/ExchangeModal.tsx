@@ -3,8 +3,8 @@ import { ArrowRight, CircleAlert, Printer, Repeat, Search } from 'lucide-react'
 import type { CashSession, Exchange, ExchangeLookup, ExchangeResult, PosVariant } from '../lib/apiTypes'
 import { formatNio } from '../lib/money'
 import {
-  buildExchangeRequest, buildProductExchangeRequest, choiceError, exchangeOptions, normalizeReceiptNumber, optionLabel, windowText,
-  type ExchangeChoices, type ProductExchangeDraft,
+  autoReturnLineId, buildExchangeRequest, buildProductExchangeRequest, choiceError, emptyProductDraft, exchangeOptions, normalizeReceiptNumber,
+  exchangeActionLabel, optionLabel, productExchangeState, windowText, type ExchangeChoices, type ProductExchangeDraft,
 } from './exchange'
 import { AuthorizationFields } from './Authorization'
 import { approverReady, emptyApprover, type Approver } from './approver'
@@ -42,14 +42,9 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<Exchange | null>(null)
   const [mode, setMode] = useState<'variant' | 'product'>('variant')
-  const [productDraft, setProductDraft] = useState<ProductExchangeDraft>({
-    saleLineId: null,
-    newVariantId: null,
-    discountPerUnitNio: 0,
-    settlementMethod: null,
-    settlementBank: null,
-    settlementReference: null,
-  })
+  const [productDraft, setProductDraft] = useState<ProductExchangeDraft>(() => emptyProductDraft())
+  // Con la subventana de productos abierta, Esc y el fondo cierran solo esa y no esta ventana.
+  const [picking, setPicking] = useState(false)
   // Un mismo identificador mientras no cambie lo elegido: si la red falla y se reintenta, el servidor no lo duplica.
   const clientId = useRef(newClientSaleId())
 
@@ -70,7 +65,8 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
       const result = await posRequest<ExchangeLookup>(`/api/v1/exchanges/lookup?number=${encodeURIComponent(digits)}`)
       setLookup(result)
       setChoices({})
-      setProductDraft({ saleLineId: null, newVariantId: null, discountPerUnitNio: 0, settlementMethod: null, settlementBank: null, settlementReference: null })
+      // Si el recibo tiene una sola prenda cambiable, se elige sola.
+      setProductDraft(emptyProductDraft(autoReturnLineId(result)))
       setErrors({})
       clientId.current = newClientSaleId()
     } catch (caught) {
@@ -168,21 +164,34 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
     )
   }
 
+  const productState = lookup ? productExchangeState(lookup, variants, productDraft) : null
+  // Lo que falta para registrar el cambio por otro producto (se muestra junto al botón).
+  const productBlocker = !online
+    ? 'Sin conexión: el cambio necesita conexión con el servidor.'
+    : productState?.blocker ?? (needsApproval && !approverReady(approver) ? 'Falta la autorización del administrador.' : null)
   const selectedCount = lookup ? lookup.lines.filter((line) => (choices[line.saleLineId]?.quantity ?? 0) > 0).length : 0
-  const productReady = Boolean(productDraft.saleLineId && productDraft.newVariantId)
 
   return (
     <Modal
       title="Cambios con recibo"
       size="lg"
       onClose={onClose}
-      locked={busy}
+      locked={busy || picking}
       footer={(
         <>
           <button type="button" className="pv-btn pv-btn-secondary" onClick={onClose} disabled={busy}>Cancelar</button>
-          {lookup?.canExchange && (
-            <button type="button" className="pv-btn pv-btn-primary" onClick={() => { void confirm() }} disabled={busy || !online || (mode === 'variant' ? selectedCount === 0 : !productReady) || (needsApproval && !approverReady(approver))}>
-              <Repeat size={18} strokeWidth={1.75} aria-hidden="true" />{busy ? 'Registrando…' : mode === 'variant' ? 'Registrar cambio de talla' : 'Registrar cambio de producto'}
+          {lookup?.canExchange && mode === 'product' && (
+            <>
+              {productBlocker && <span className="pv-confirm-text pv-xp-why" role="status">{productBlocker}</span>}
+              <button type="button" className="pv-btn pv-btn-primary" onClick={() => { void confirm() }} disabled={busy || productBlocker !== null}>
+                <Repeat size={18} strokeWidth={1.75} aria-hidden="true" />
+                {busy ? 'Registrando…' : productState?.amounts ? exchangeActionLabel(productState.amounts.differenceNio) : 'Registrar cambio'}
+              </button>
+            </>
+          )}
+          {lookup?.canExchange && mode === 'variant' && (
+            <button type="button" className="pv-btn pv-btn-primary" onClick={() => { void confirm() }} disabled={busy || !online || selectedCount === 0 || (needsApproval && !approverReady(approver))}>
+              <Repeat size={18} strokeWidth={1.75} aria-hidden="true" />{busy ? 'Registrando…' : 'Registrar cambio de talla'}
             </button>
           )}
         </>
@@ -273,13 +282,22 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
                   </ul>
                 </>
               ) : (
-                <ProductExchangePanel lookup={lookup} variants={variants} banks={banks} value={productDraft} onChange={(next) => { setProductDraft(next); setErrors({}); clientId.current = newClientSaleId() }} busy={busy} />
+                <ProductExchangePanel
+                  lookup={lookup} variants={variants} banks={banks} value={productDraft} busy={busy}
+                  onChange={(next) => { setProductDraft(next); setErrors({}); clientId.current = newClientSaleId() }}
+                  needsApproval={needsApproval} approver={approver} onApprover={setApprover}
+                  note={note} onNote={setNote} onPickingChange={setPicking}
+                />
               )}
-              <label className="pv-field">
-                <span>Nota (opcional)</span>
-                <input value={note} maxLength={500} placeholder="Ej.: le quedó pequeña" onChange={(event) => setNote(event.target.value)} disabled={busy} />
-              </label>
-              {needsApproval && <AuthorizationFields value={approver} onChange={setApprover} action={mode === 'variant' ? 'este cambio de talla' : 'este cambio por otro producto'} disabled={busy} />}
+              {mode === 'variant' && (
+                <>
+                  <label className="pv-field">
+                    <span>Nota (opcional)</span>
+                    <input value={note} maxLength={500} placeholder="Ej.: le quedó pequeña" onChange={(event) => setNote(event.target.value)} disabled={busy} />
+                  </label>
+                  {needsApproval && <AuthorizationFields value={approver} onChange={setApprover} action="este cambio de talla" disabled={busy} />}
+                </>
+              )}
               {errors.form && <p className="pv-error" role="alert">{errors.form}</p>}
             </>
           )}

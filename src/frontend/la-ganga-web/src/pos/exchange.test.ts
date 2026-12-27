@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ExchangeLookup, ExchangeableLine, PosVariant } from '../lib/apiTypes'
-import { buildExchangeRequest, buildProductExchangeRequest, choiceError, exchangeOptions, normalizeReceiptNumber, productExchangeAmounts, windowText } from './exchange'
+import {
+  autoReturnLineId, buildExchangeRequest, buildProductExchangeRequest, choiceError, emptyProductDraft, exchangeActionLabel, exchangeDiscountPerUnit,
+  exchangeOptions, normalizeReceiptNumber, productExchangeAmounts, productExchangeState, windowText,
+} from './exchange'
 
 function line(overrides: Partial<ExchangeableLine> = {}): ExchangeableLine {
   return {
@@ -92,38 +95,98 @@ const target: PosVariant = {
 }
 
 describe('cambio por otro producto', () => {
-  it('calcula el crédito con el descuento informado y solo la diferencia', () => {
-    expect(productExchangeAmounts(line({ unitPrice: 550 }), { ...target, price: 450 }, 20)).toEqual({
-      returnedCreditNio: 530, newTotalNio: 450, differenceNio: -80,
+  const discounted = (overrides: Partial<ExchangeableLine> = {}) => line({ unitPrice: 500, suggestedDiscountPerUnitNio: 50, ...overrides })
+
+  it('usa solo el descuento que el servidor reparte de la venta, sin que lo escriba el cajero', () => {
+    expect(productExchangeAmounts(discounted(), { ...target, price: 400 })).toEqual({
+      discountPerUnitNio: 50, returnedCreditNio: 450, newTotalNio: 400, differenceNio: -50,
     })
   })
 
-  it('arma la solicitud vinculada a la factura original', () => {
+  it('un administrador puede reemplazar el valor automático', () => {
+    expect(productExchangeAmounts(discounted(), { ...target, price: 400 }, 20)).toMatchObject({ returnedCreditNio: 480, differenceNio: -80 })
+    expect(productExchangeAmounts(discounted(), { ...target, price: 400 }, 0)).toMatchObject({ returnedCreditNio: 500, differenceNio: -100 })
+  })
+
+  it('si el producto nuevo cuesta igual o más se cambia a precio de lista, sin descuento', () => {
+    expect(exchangeDiscountPerUnit(discounted(), 500, null)).toBe(0)
+    expect(productExchangeAmounts(discounted(), { ...target, price: 700 })).toMatchObject({ discountPerUnitNio: 0, returnedCreditNio: 500, differenceNio: 200 })
+  })
+
+  it('nunca reconoce un descuento mayor al precio ni negativo', () => {
+    expect(exchangeDiscountPerUnit(discounted(), 100, 900)).toBe(500)
+    expect(exchangeDiscountPerUnit(discounted(), 100, -5)).toBe(0)
+  })
+
+  it('arma la solicitud sin descuento escrito: el servidor usa el de la venta', () => {
     const result = buildProductExchangeRequest(lookup(), [target], {
-      saleLineId: 'line-1', newVariantId: 'new-v', discountPerUnitNio: 0,
-      settlementMethod: 'Cash', settlementBank: null, settlementReference: null,
+      ...emptyProductDraft('line-1'), newVariantId: 'new-v', settlementMethod: 'Cash',
     }, { clientExchangeId: 'x-1', cashSessionId: 'cash-1', note: 'No le gustó el estilo' })
     expect(result.request).toEqual({
       clientExchangeId: 'x-1', saleId: 'sale-1', cashSessionId: 'cash-1', kind: 'Product',
       note: 'No le gustó el estilo', settlementMethod: 'Cash', settlementBank: null, settlementReference: null,
-      items: [{ saleLineId: 'line-1', quantity: 1, newVariantId: 'new-v', returnedDiscountPerUnitNio: 0 }],
+      items: [{ saleLineId: 'line-1', quantity: 1, newVariantId: 'new-v' }],
     })
+  })
+
+  it('manda el descuento solo cuando un administrador lo cambió', () => {
+    const cheaper = { ...target, price: 400 }
+    const result = buildProductExchangeRequest(lookup([discounted()]), [cheaper], {
+      ...emptyProductDraft('line-1'), newVariantId: 'new-v', discountOverrideNio: 20, settlementMethod: 'Cash',
+    }, { clientExchangeId: 'x-1', cashSessionId: 'cash-1', note: '' })
+    expect(result.request?.items[0].returnedDiscountPerUnitNio).toBe(20)
   })
 
   it('no permite usar el flujo de otro producto para otra talla del mismo producto', () => {
     const sameProduct = { ...target, productId: 'p-1' }
     const result = buildProductExchangeRequest(lookup(), [sameProduct], {
-      saleLineId: 'line-1', newVariantId: 'new-v', discountPerUnitNio: 0,
-      settlementMethod: 'Cash', settlementBank: null, settlementReference: null,
+      ...emptyProductDraft('line-1'), newVariantId: 'new-v', settlementMethod: 'Cash',
     }, { clientExchangeId: 'x-1', cashSessionId: 'cash-1', note: '' })
     expect(result.error).toMatch(/mismo producto/)
   })
 
   it('pide el banco cuando la diferencia se liquida por transferencia', () => {
     const result = buildProductExchangeRequest(lookup(), [target], {
-      saleLineId: 'line-1', newVariantId: 'new-v', discountPerUnitNio: 0,
-      settlementMethod: 'Transfer', settlementBank: null, settlementReference: null,
+      ...emptyProductDraft('line-1'), newVariantId: 'new-v', settlementMethod: 'Transfer',
     }, { clientExchangeId: 'x-1', cashSessionId: 'cash-1', note: '' })
     expect(result.error).toMatch(/banco/)
+  })
+
+  it('dice qué falta antes de poder registrar', () => {
+    expect(buildProductExchangeRequest(lookup(), [target], emptyProductDraft(), { clientExchangeId: 'x', cashSessionId: 'c', note: '' }).error).toMatch(/prenda que regresa/)
+    expect(buildProductExchangeRequest(lookup(), [target], emptyProductDraft('line-1'), { clientExchangeId: 'x', cashSessionId: 'c', note: '' }).error).toMatch(/producto con existencia/)
+    expect(buildProductExchangeRequest(lookup(), [target], { ...emptyProductDraft('line-1'), newVariantId: 'new-v' }, { clientExchangeId: 'x', cashSessionId: 'c', note: '' }).error).toMatch(/cómo se pagó/)
+  })
+})
+
+describe('autoReturnLineId', () => {
+  it('elige sola la prenda cuando el recibo tiene una única cambiable', () => {
+    expect(autoReturnLineId(lookup([line()]))).toBe('line-1')
+    expect(autoReturnLineId(lookup([line(), line({ saleLineId: 'line-2' })]))).toBeNull()
+    expect(autoReturnLineId(lookup([line(), line({ saleLineId: 'line-2', available: 0 })]))).toBe('line-1')
+  })
+})
+
+describe('exchangeActionLabel', () => {
+  it('nombra la acción y el monto', () => {
+    expect(exchangeActionLabel(200)).toMatch(/cobrar C\$\s?200\.00/)
+    expect(exchangeActionLabel(-50)).toMatch(/devolver C\$\s?50\.00/)
+    expect(exchangeActionLabel(0)).toBe('Registrar cambio')
+  })
+})
+
+describe('productExchangeState', () => {
+  it('sin nada elegido dice qué falta y no calcula importes', () => {
+    const state = productExchangeState(lookup(), [target], emptyProductDraft())
+    expect(state.amounts).toBeNull()
+    expect(state.blocker).toMatch(/prenda que regresa/)
+  })
+
+  it('con prenda y producto calcula los importes y pide cómo se liquida', () => {
+    const draft = { ...emptyProductDraft('line-1'), newVariantId: 'new-v' }
+    const state = productExchangeState(lookup(), [target], draft)
+    expect(state.amounts).toMatchObject({ newTotalNio: 700, returnedCreditNio: 500, differenceNio: 200 })
+    expect(state.blocker).toMatch(/cómo se pagó/)
+    expect(productExchangeState(lookup(), [target], { ...draft, settlementMethod: 'Cash' }).blocker).toBeNull()
   })
 })

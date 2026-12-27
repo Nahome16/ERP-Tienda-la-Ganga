@@ -26,7 +26,8 @@ public sealed record ExchangeableLineDto(
     int AlreadyExchanged,
     int Available,
     decimal UnitPrice,
-    IReadOnlyList<ExchangeOptionDto> Options);
+    IReadOnlyList<ExchangeOptionDto> Options,
+    decimal SuggestedDiscountPerUnitNio = 0);
 
 public sealed record ExchangeLineDto(
     string ProductName,
@@ -80,7 +81,7 @@ public sealed record ExchangeItemRequest(
     Guid SaleLineId,
     int Quantity,
     Guid NewVariantId,
-    decimal ReturnedDiscountPerUnitNio = 0);
+    decimal? ReturnedDiscountPerUnitNio = null);
 
 public sealed record ExchangeRequest(
     Guid ClientExchangeId,

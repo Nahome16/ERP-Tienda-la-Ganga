@@ -103,7 +103,8 @@ public sealed class ExchangeService : IExchangeService
                 Math.Max(line.Quantity - already, 0),
                 line.UnitPrice,
                 options.Where(option => option.ProductId == productId && option.Option.VariantId != line.VariantId)
-                    .Select(option => option.Option).ToArray());
+                    .Select(option => option.Option).ToArray(),
+                SuggestedDiscountPerUnit(sale, line));
         }).ToArray();
 
         var history = await ListForSaleAsync(sale.Id, cancellationToken);
@@ -307,7 +308,7 @@ public sealed class ExchangeService : IExchangeService
                     "items");
             }
 
-            if (request.Kind == SaleExchangeKind.Product && target.Price >= line.UnitPrice && item.ReturnedDiscountPerUnitNio != 0)
+            if (request.Kind == SaleExchangeKind.Product && target.Price >= line.UnitPrice && item.ReturnedDiscountPerUnitNio is > 0)
             {
                 return Result.Fail<ExchangeResultDto>(
                     ServiceErrorKind.Validation,
@@ -325,7 +326,7 @@ public sealed class ExchangeService : IExchangeService
             var item = request.Items!.Single();
             var line = linesById[item.SaleLineId];
             var target = info[item.NewVariantId];
-            returnedCreditNio = Money.Round((line.UnitPrice - item.ReturnedDiscountPerUnitNio) * item.Quantity);
+            returnedCreditNio = Money.Round((line.UnitPrice - DiscountPerUnit(request.Kind, item, line, target.Price, sale)) * item.Quantity);
             newTotalNio = Money.Round(target.Price * item.Quantity);
             differenceNio = Money.Round(newTotalNio - returnedCreditNio);
             if (differenceNio != 0 && request.SettlementMethod is null)
@@ -388,7 +389,7 @@ public sealed class ExchangeService : IExchangeService
             var line = linesById[item.SaleLineId];
             var returned = info[line.VariantId];
             var target = info[item.NewVariantId];
-            var discountPerUnit = request.Kind == SaleExchangeKind.Product ? Money.Round(item.ReturnedDiscountPerUnitNio) : 0;
+            var discountPerUnit = DiscountPerUnit(request.Kind, item, line, target.Price, sale);
             var creditPerUnit = request.Kind == SaleExchangeKind.Product ? Money.Round(line.UnitPrice - discountPerUnit) : line.UnitPrice;
             var newUnitPrice = request.Kind == SaleExchangeKind.Product ? Money.Round(target.Price) : line.UnitPrice;
             var itemDifference = request.Kind == SaleExchangeKind.Product
@@ -670,6 +671,30 @@ public sealed class ExchangeService : IExchangeService
     private static string SaleNumber(long number) => string.Create(CultureInfo.InvariantCulture, $"V-{number:D6}");
 
     private static string ExchangeNumber(long number) => string.Create(CultureInfo.InvariantCulture, $"CT-{number:D6}");
+
+    /// <summary>
+    /// Descuento de la venta que le toca a cada unidad de una línea (reparto proporcional al precio).
+    /// Es lo que se reconoce por defecto al devolver la prenda, sin depender de lo que escriba el cajero.
+    /// </summary>
+    private static decimal SuggestedDiscountPerUnit(Sale sale, SaleLine line) =>
+        sale.SubtotalNio <= 0 || sale.DiscountNio <= 0
+            ? 0
+            : Money.Round(line.UnitPrice * sale.DiscountNio / sale.SubtotalNio);
+
+    /// <summary>
+    /// Descuento que se resta al precio de la prenda devuelta. Solo aplica en cambios por otro producto
+    /// cuando el producto nuevo cuesta menos (puede corresponder devolver dinero). Sin valor explícito se usa
+    /// el reparto automático de la venta; un valor explícito ya viene autorizado por un administrador.
+    /// </summary>
+    private static decimal DiscountPerUnit(SaleExchangeKind kind, ExchangeItemRequest item, SaleLine line, decimal targetPrice, Sale sale)
+    {
+        if (kind != SaleExchangeKind.Product || targetPrice >= line.UnitPrice)
+        {
+            return 0;
+        }
+
+        return Money.Round(Math.Min(item.ReturnedDiscountPerUnitNio ?? SuggestedDiscountPerUnit(sale, line), line.UnitPrice));
+    }
 
     private sealed record VariantInfo(
         Guid Id,

@@ -544,6 +544,8 @@ export type ExchangeableLine = {
   available: number
   unitPrice: number
   options: ExchangeOption[]
+  /** Descuento de la venta que le tocó a cada unidad (reparto proporcional); el servidor lo usa por defecto. */
+  suggestedDiscountPerUnitNio?: number
 }
 
 export type ExchangeLine = {
@@ -598,7 +600,8 @@ export type ExchangeLookup = {
   exchanges: Exchange[]
 }
 
-export type ExchangeItemRequest = { saleLineId: string; quantity: number; newVariantId: string; returnedDiscountPerUnitNio?: number }
+/** `returnedDiscountPerUnitNio` ausente o null = el servidor usa el descuento de la venta original. */
+export type ExchangeItemRequest = { saleLineId: string; quantity: number; newVariantId: string; returnedDiscountPerUnitNio?: number | null }
 
 export type ExchangeRequest = {
   clientExchangeId: string

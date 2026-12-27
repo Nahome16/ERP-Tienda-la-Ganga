@@ -596,3 +596,28 @@ entradas PEPS de socios ajustadas y auditoría `sale.exchanged`.
 Errores `409/422`: `sale_voided`, `exchange_window_expired`, `exceeds_sold_quantity`,
 `different_product`, `same_variant`, `variant_inactive`, `insufficient_stock`.
 Una venta con cambios no se puede anular (`sale_has_exchanges`).
+
+### Cambio por otro producto (`kind: "Product"`)
+
+Mismo endpoint, con `kind: "Product"`: una sola prenda (`quantity: 1`) por un producto **distinto**
+(el mismo producto es el cambio de talla de arriba). Solo se mueve la diferencia, en la caja de hoy
+(`cashSessionId` obligatorio, abierta hoy). Sin permiso `sale.void` hace falta la autorización de un
+administrador (`approverUsername` / `approverPassword`).
+
+```json
+{ "clientExchangeId": "guid", "saleId": "guid", "cashSessionId": "guid", "kind": "Product",
+  "items": [{ "saleLineId": "guid", "quantity": 1, "newVariantId": "guid" }],
+  "settlementMethod": "Cash|Transfer|Card", "settlementBank": "BAC", "settlementReference": "…" }
+```
+
+- Crédito por la prenda que regresa = precio pagado por unidad − descuento reconocido.
+- Diferencia = precio vigente del producto nuevo − crédito. Positiva: se cobra; negativa: se devuelve;
+  cero: no se mueve dinero (y no hace falta `settlementMethod`). La transferencia pide banco.
+- **Descuento reconocido:** solo cuenta cuando el producto nuevo cuesta menos que la prenda (si cuesta lo
+  mismo o más se cambia a precio de lista). Por defecto es el descuento de la venta original repartido
+  de forma proporcional entre sus unidades; `GET /exchanges/lookup` lo trae en cada prenda como
+  `suggestedDiscountPerUnitNio`. El cajero no lo escribe. `returnedDiscountPerUnitNio` en el item es
+  opcional: si se envía (solo tras la autorización de un administrador) reemplaza al automático.
+- Errores extra: `same_product`, `invalid_exchange_discount`, `exchange_discount_not_needed`,
+  `settlement_required`, `settlement_bank_required`, `cash_session_required`, `cash_session_previous_day`.
+

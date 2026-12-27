@@ -1,5 +1,5 @@
 import type { ExchangeLookup, ExchangeOption, ExchangeRequest, ExchangeableLine, PaymentMethod, PosVariant } from '../lib/apiTypes'
-import { round2 } from '../lib/money'
+import { formatNio, round2 } from '../lib/money'
 
 /** Lo que la cajera eligió para una prenda del recibo: cuántas regresan y qué talla/color se llevan. */
 export type ExchangeChoice = { quantity: number; newVariantId: string | null }
@@ -9,10 +9,29 @@ export type ExchangeChoices = Record<string, ExchangeChoice>
 export type ProductExchangeDraft = {
   saleLineId: string | null
   newVariantId: string | null
-  discountPerUnitNio: number
+  /**
+   * null = se usa el descuento que el servidor reparte desde la venta original (lo normal).
+   * Un número solo lo escribe un administrador, para reconocer otro valor.
+   */
+  discountOverrideNio: number | null
   settlementMethod: PaymentMethod | null
   settlementBank: string | null
   settlementReference: string | null
+}
+
+export function emptyProductDraft(saleLineId: string | null = null): ProductExchangeDraft {
+  return { saleLineId, newVariantId: null, discountOverrideNio: null, settlementMethod: null, settlementBank: null, settlementReference: null }
+}
+
+/** Prendas del recibo que todavía se pueden cambiar. */
+export function returnableLines(lookup: Pick<ExchangeLookup, 'lines'>): ExchangeableLine[] {
+  return lookup.lines.filter((line) => line.available > 0)
+}
+
+/** Si el recibo tiene una sola prenda cambiable, se elige sola (sin pasar por el paso 1). */
+export function autoReturnLineId(lookup: Pick<ExchangeLookup, 'lines'>): string | null {
+  const lines = returnableLines(lookup)
+  return lines.length === 1 ? lines[0].saleLineId : null
 }
 
 /** Deja solo los dígitos del número de recibo («V-000123», «123», «v 123»). Vacío si no hay ninguno. */
@@ -87,11 +106,41 @@ export function buildExchangeRequest(
   }
 }
 
-export function productExchangeAmounts(line: ExchangeableLine, target: PosVariant, discountPerUnitNio: number) {
-  const discount = round2(Math.max(0, discountPerUnitNio))
-  const returnedCreditNio = round2(Math.max(0, line.unitPrice - discount))
+/**
+ * Descuento por unidad que se resta al precio de la prenda que regresa. Solo cuenta cuando el producto
+ * nuevo cuesta menos (es el caso en que puede corresponder devolver dinero); si cuesta lo mismo o más,
+ * se cambia a precio de lista. Sin valor escrito se usa el descuento que el servidor reparte de la venta.
+ */
+export function exchangeDiscountPerUnit(line: ExchangeableLine, targetPrice: number, override: number | null): number {
+  if (targetPrice >= line.unitPrice) return 0
+  const wanted = override ?? line.suggestedDiscountPerUnitNio ?? 0
+  return round2(Math.min(Math.max(wanted, 0), line.unitPrice))
+}
+
+export function productExchangeAmounts(line: ExchangeableLine, target: Pick<PosVariant, 'price'>, override: number | null = null) {
+  const discountPerUnitNio = exchangeDiscountPerUnit(line, target.price, override)
+  const returnedCreditNio = round2(Math.max(0, line.unitPrice - discountPerUnitNio))
   const newTotalNio = round2(target.price)
-  return { returnedCreditNio, newTotalNio, differenceNio: round2(newTotalNio - returnedCreditNio) }
+  return { discountPerUnitNio, returnedCreditNio, newTotalNio, differenceNio: round2(newTotalNio - returnedCreditNio) }
+}
+
+/**
+ * Lo elegido hasta ahora en un cambio por otro producto: la prenda, el producto nuevo, los importes y,
+ * si todavía no se puede registrar, el motivo (el mismo texto que ve la cajera junto al botón).
+ */
+export function productExchangeState(lookup: ExchangeLookup, variants: PosVariant[], draft: ProductExchangeDraft) {
+  const line = lookup.lines.find((candidate) => candidate.saleLineId === draft.saleLineId) ?? null
+  const target = variants.find((candidate) => candidate.variantId === draft.newVariantId) ?? null
+  const amounts = line && target ? productExchangeAmounts(line, target, draft.discountOverrideNio) : null
+  const built = buildProductExchangeRequest(lookup, variants, draft, { clientExchangeId: 'x', cashSessionId: 'x', note: '' })
+  return { line, target, amounts, blocker: built.error }
+}
+
+/** Texto del botón de confirmar: dice la acción y el monto. */
+export function exchangeActionLabel(differenceNio: number): string {
+  if (differenceNio > 0) return `Registrar cambio y cobrar ${formatNio(differenceNio)}`
+  if (differenceNio < 0) return `Registrar cambio y devolver ${formatNio(Math.abs(differenceNio))}`
+  return 'Registrar cambio'
 }
 
 /** Arma un cambio de una prenda por otro producto. El servidor vuelve a calcular todos los importes. */
@@ -106,13 +155,14 @@ export function buildProductExchangeRequest(
   const target = variants.find((candidate) => candidate.variantId === draft.newVariantId)
   if (!target || target.stock < 1) return { request: null, error: 'Elegí un producto con existencia.' }
   if (target.productId === line.productId) return { request: null, error: 'Para el mismo producto usá Cambio de talla o color.' }
-  if (!Number.isFinite(draft.discountPerUnitNio) || draft.discountPerUnitNio < 0 || draft.discountPerUnitNio > line.unitPrice) {
+  const override = draft.discountOverrideNio
+  if (override !== null && (!Number.isFinite(override) || override < 0 || override > line.unitPrice)) {
     return { request: null, error: 'El descuento debe estar entre C$0 y el precio original de la prenda.' }
   }
-  if (target.price >= line.unitPrice && draft.discountPerUnitNio !== 0) {
+  if (override !== null && override > 0 && target.price >= line.unitPrice) {
     return { request: null, error: 'El descuento solo se indica cuando podría corresponder una devolución.' }
   }
-  const amounts = productExchangeAmounts(line, target, draft.discountPerUnitNio)
+  const amounts = productExchangeAmounts(line, target, override)
   if (amounts.differenceNio !== 0 && !draft.settlementMethod) {
     return { request: null, error: amounts.differenceNio > 0 ? 'Elegí cómo se pagó la diferencia.' : 'Elegí cómo se devolvió la diferencia.' }
   }
@@ -135,7 +185,8 @@ export function buildProductExchangeRequest(
         saleLineId: line.saleLineId,
         quantity: 1,
         newVariantId: target.variantId,
-        returnedDiscountPerUnitNio: round2(draft.discountPerUnitNio),
+        // Solo se manda cuando un administrador lo cambió: sin él, el servidor usa el descuento de la venta.
+        ...(override !== null ? { returnedDiscountPerUnitNio: round2(override) } : {}),
       }],
     },
   }

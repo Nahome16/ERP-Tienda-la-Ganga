@@ -268,7 +268,7 @@ try {
   // 1) Primera visita en línea: abrir caja
   await page.goto(`${BASE_URL}/#pos`)
   await page.getByRole('heading', { name: 'Abrir caja' }).waitFor()
-  check('Pantalla Abrir caja (Caja 2 ocupada)', await page.getByText('Ocupada por María López').isVisible())
+  check('Pantalla Abrir caja (Caja 2 ocupada)', await page.getByText('Ocupada por María López').waitFor({ timeout: 3000 }).then(() => true, () => false))
   await page.getByLabel(/Fondo inicial en córdobas/).fill('500')
   await page.getByRole('button', { name: 'Abrir caja' }).click()
   await page.locator('#pv-scan-input').waitFor()
@@ -358,7 +358,7 @@ try {
   check('Escanear dos veces suma cantidad (C$ 1,200)', await page.getByTestId('cart-total').innerText() === 'C$ 1,200.00')
   // Código inexistente: aviso claro y no cambia el carrito
   await scan('9999999999999')
-  check('Código no encontrado muestra aviso', await page.getByText(/Código no encontrado: 9999999999999/).isVisible())
+  check('Código no encontrado muestra aviso', await page.getByText(/Código no encontrado: 9999999999999/).waitFor({ timeout: 3000 }).then(() => true, () => false))
   // Descuento sobre el límite sin conexión: bloqueado
   await page.getByLabel('Porcentaje de descuento').fill('30')
   check('Descuento > límite sin conexión se bloquea', await page.getByText(/Sin conexión: un descuento mayor a 10%/).isVisible()
