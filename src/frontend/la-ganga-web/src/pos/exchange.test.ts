@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ExchangeLookup, ExchangeableLine, PosVariant } from '../lib/apiTypes'
 import {
-  autoReturnLineId, buildExchangeRequest, buildProductExchangeRequest, choiceError, emptyProductDraft, exchangeActionLabel, exchangeDiscountPerUnit,
-  exchangeOptions, normalizeReceiptNumber, productExchangeAmounts, productExchangeState, windowText,
+  autoReturnLineId, buildExchangeRequest, changeLabel, buildProductExchangeRequest, choiceError, emptyProductDraft, exchangeActionLabel, exchangeDiscountPerUnit,
+  exchangeOptions, normalizeReceiptNumber, productExchangeAmounts, productExchangeState, sizeExchangeActionLabel, sizeExchangeBlocker,
+  sizeExchangePairs, sizeMatrix, windowText,
 } from './exchange'
 
 function line(overrides: Partial<ExchangeableLine> = {}): ExchangeableLine {
@@ -188,5 +189,70 @@ describe('productExchangeState', () => {
     expect(state.amounts).toMatchObject({ newTotalNio: 700, returnedCreditNio: 500, differenceNio: 200 })
     expect(state.blocker).toMatch(/cómo se pagó/)
     expect(productExchangeState(lookup(), [target], { ...draft, settlementMethod: 'Cash' }).blocker).toBeNull()
+  })
+})
+
+describe('sizeMatrix', () => {
+  const rosa = line({
+    saleLineId: 'l-1', variantId: 'v-m-rosa', sizeName: 'M', colorName: 'Rosa', unitPrice: 450,
+    options: [
+      { variantId: 'v-s-rosa', sizeName: 'S', colorName: 'Rosa', colorHex: '#e7a1b5', barcode: '1', stock: 2, price: 450, isActive: true },
+      { variantId: 'v-l-rosa', sizeName: 'L', colorName: 'Rosa', colorHex: '#e7a1b5', barcode: '2', stock: 3, price: 450, isActive: true },
+      { variantId: 'v-xl-rosa', sizeName: 'XL', colorName: 'Rosa', colorHex: '#e7a1b5', barcode: '3', stock: 0, price: 450, isActive: true },
+      { variantId: 'v-m-azul', sizeName: 'M', colorName: 'Azul', colorHex: '#2a5db0', barcode: '4', stock: 4, price: 450, isActive: true },
+      { variantId: 'v-l-azul', sizeName: 'L', colorName: 'Azul', colorHex: '#2a5db0', barcode: '5', stock: 2, price: 450, isActive: false },
+    ],
+  })
+
+  it('pone primero el color que ya tiene y marca la casilla actual', () => {
+    const matrix = sizeMatrix(rosa)
+    expect(matrix.sizes).toEqual(['S', 'M', 'L', 'XL'])
+    expect(matrix.colors.map((color) => color.colorName)).toEqual(['Rosa', 'Azul'])
+    expect(matrix.colors[0].isCurrentColor).toBe(true)
+    expect(matrix.colors[0].cells.map((cell) => cell.current)).toEqual([false, true, false, false])
+    expect(matrix.colors[0].cells.map((cell) => cell.option?.variantId ?? null)).toEqual(['v-s-rosa', null, 'v-l-rosa', 'v-xl-rosa'])
+  })
+
+  it('deja en null las combinaciones que no existen o están inactivas', () => {
+    const azul = sizeMatrix(rosa).colors[1]
+    expect(azul.cells.map((cell) => cell.option?.variantId ?? null)).toEqual([null, 'v-m-azul', null, null])
+  })
+
+  it('con un solo color no hay «otros colores»', () => {
+    const solo = line({ options: [{ variantId: 'v-l', sizeName: 'L', colorName: 'Azul', colorHex: null, barcode: '1', stock: 1, price: 500, isActive: true }] })
+    expect(sizeMatrix(solo).colors.map((color) => color.colorName)).toEqual(['Azul'])
+  })
+})
+
+describe('changeLabel', () => {
+  it('resume qué cambia: talla, color o las dos', () => {
+    const current = { sizeName: 'M', colorName: 'Rosa' }
+    expect(changeLabel(current, { sizeName: 'L', colorName: 'Rosa' })).toMatchObject({ from: 'M', to: 'L' })
+    expect(changeLabel(current, { sizeName: 'M', colorName: 'Azul' })).toMatchObject({ from: 'Rosa', to: 'Azul' })
+    expect(changeLabel(current, { sizeName: 'L', colorName: 'Azul' })).toMatchObject({ from: 'M Rosa', to: 'L Azul' })
+  })
+})
+
+describe('motivo y texto del botón del cambio de talla', () => {
+  const lines = [line(), line({ saleLineId: 'line-2', productName: 'Polo' })]
+  const look = lookup(lines)
+
+  it('sin prendas marcadas pide tocar una', () => {
+    expect(sizeExchangeBlocker(look, {})).toBe('Tocá la prenda que regresa.')
+    expect(sizeExchangeActionLabel(sizeExchangePairs(look, {}))).toBe('Registrar cambio')
+  })
+
+  it('con una prenda marcada pide la talla y luego deja registrar', () => {
+    expect(sizeExchangeBlocker(look, { 'line-1': { quantity: 1, newVariantId: null } })).toMatch(/Elegí la talla/)
+    const ok = { 'line-1': { quantity: 1, newVariantId: 'v-l' } }
+    expect(sizeExchangeBlocker(look, ok)).toBeNull()
+    expect(sizeExchangeActionLabel(sizeExchangePairs(look, ok))).toBe('Registrar cambio: M → L')
+  })
+
+  it('con varias prendas nombra la que falta y cuenta los cambios', () => {
+    const half = { 'line-1': { quantity: 1, newVariantId: 'v-l' }, 'line-2': { quantity: 1, newVariantId: null } }
+    expect(sizeExchangeBlocker(look, half)).toMatch(/^Polo: Elegí la talla/)
+    const both = { 'line-1': { quantity: 1, newVariantId: 'v-l' }, 'line-2': { quantity: 1, newVariantId: 'v-l' } }
+    expect(sizeExchangeActionLabel(sizeExchangePairs(look, both))).toBe('Registrar 2 cambios')
   })
 })
