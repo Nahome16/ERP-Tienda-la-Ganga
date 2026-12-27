@@ -1,5 +1,6 @@
 import type { ExchangeLookup, ExchangeOption, ExchangeRequest, ExchangeableLine, PaymentMethod, PosVariant } from '../lib/apiTypes'
 import { formatNio, round2 } from '../lib/money'
+import { compareSizes } from './exchangeProducts'
 
 /** Lo que la cajera eligió para una prenda del recibo: cuántas regresan y qué talla/color se llevan. */
 export type ExchangeChoice = { quantity: number; newVariantId: string | null }
@@ -196,4 +197,82 @@ export function buildProductExchangeRequest(
 export function windowText(lookup: Pick<ExchangeLookup, 'daysSinceSale' | 'windowDays'>): string {
   const ago = lookup.daysSinceSale <= 0 ? 'de hoy' : lookup.daysSinceSale === 1 ? 'de ayer' : `de hace ${lookup.daysSinceSale} días`
   return `Compra ${ago} · plazo de ${lookup.windowDays} ${lookup.windowDays === 1 ? 'día' : 'días'}`
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cambio de talla o color (mismo producto): matriz de opciones, resumen y motivo del botón apagado
+// ---------------------------------------------------------------------------------------------
+
+/** Una casilla color × talla de la prenda que regresa. */
+export type SizeCell = {
+  sizeName: string
+  /** La variante que se llevaría; null si ese color no tiene esa talla o no está activa. */
+  option: ExchangeOption | null
+  /** Es la talla y color que el cliente ya tiene (no se ofrece, solo se marca como «ahora»). */
+  current: boolean
+}
+export type SizeColorRow = { colorName: string; colorHex: string | null; isCurrentColor: boolean; cells: SizeCell[] }
+
+/**
+ * Tallas y colores del mismo producto para elegir lo que se lleva: primero el color que ya tiene
+ * (otras tallas) y luego los demás colores. Las combinaciones sin variante activa quedan en null.
+ */
+export function sizeMatrix(line: ExchangeableLine): { sizes: string[]; colors: SizeColorRow[] } {
+  const options = exchangeOptions(line)
+  const sizes = [...new Set([line.sizeName, ...options.map((option) => option.sizeName)])].sort(compareSizes)
+  const colorNames = [...new Set([line.colorName, ...options.map((option) => option.colorName)])]
+  const rest = colorNames.filter((name) => name !== line.colorName).sort((a, b) => a.localeCompare(b, 'es'))
+  const colors = [line.colorName, ...rest].map((colorName): SizeColorRow => ({
+    colorName,
+    colorHex: options.find((option) => option.colorName === colorName)?.colorHex ?? null,
+    isCurrentColor: colorName === line.colorName,
+    cells: sizes.map((sizeName): SizeCell => ({
+      sizeName,
+      current: sizeName === line.sizeName && colorName === line.colorName,
+      option: options.find((option) => option.sizeName === sizeName && option.colorName === colorName) ?? null,
+    })),
+  }))
+  return { sizes, colors }
+}
+
+/** «L» si solo cambia la talla, «Azul» si solo cambia el color, «L Azul» si cambian las dos. */
+export function changeLabel(line: Pick<ExchangeableLine, 'sizeName' | 'colorName'>, option: Pick<ExchangeOption, 'sizeName' | 'colorName'>) {
+  const from = `${line.sizeName} ${line.colorName}`
+  const to = `${option.sizeName} ${option.colorName}`
+  if (option.colorName === line.colorName) return { from: line.sizeName, to: option.sizeName, fromFull: from, toFull: to }
+  if (option.sizeName === line.sizeName) return { from: line.colorName, to: option.colorName, fromFull: from, toFull: to }
+  return { from, to, fromFull: from, toFull: to }
+}
+
+export type SizeExchangePair = { line: ExchangeableLine; quantity: number; option: ExchangeOption | null }
+
+/** Prendas marcadas con la opción elegida (null si todavía no eligió talla o color). */
+export function sizeExchangePairs(lookup: Pick<ExchangeLookup, 'lines'>, choices: ExchangeChoices): SizeExchangePair[] {
+  return lookup.lines
+    .filter((line) => (choices[line.saleLineId]?.quantity ?? 0) > 0)
+    .map((line) => {
+      const choice = choices[line.saleLineId]
+      return { line, quantity: choice.quantity, option: line.options.find((option) => option.variantId === choice.newVariantId) ?? null }
+    })
+}
+
+/** Lo que falta para poder registrar el cambio de talla o color; null si ya se puede. */
+export function sizeExchangeBlocker(lookup: Pick<ExchangeLookup, 'lines'>, choices: ExchangeChoices): string | null {
+  const pairs = sizeExchangePairs(lookup, choices)
+  if (pairs.length === 0) return 'Tocá la prenda que regresa.'
+  for (const pair of pairs) {
+    const error = choiceError(pair.line, choices[pair.line.saleLineId])
+    if (error) return pairs.length > 1 ? `${pair.line.productName}: ${error}` : error
+  }
+  return null
+}
+
+/** Texto del botón: «Registrar cambio: M → L» o «Registrar 2 cambios». */
+export function sizeExchangeActionLabel(pairs: SizeExchangePair[]): string {
+  if (pairs.length === 0) return 'Registrar cambio'
+  if (pairs.length > 1) return `Registrar ${pairs.length} cambios`
+  const [pair] = pairs
+  if (!pair.option) return 'Registrar cambio'
+  const label = changeLabel(pair.line, pair.option)
+  return `Registrar cambio: ${label.from} → ${label.to}`
 }

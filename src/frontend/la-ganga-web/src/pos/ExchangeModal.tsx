@@ -3,8 +3,8 @@ import { ArrowRight, CircleAlert, Printer, Repeat, Search } from 'lucide-react'
 import type { CashSession, Exchange, ExchangeLookup, ExchangeResult, PosVariant } from '../lib/apiTypes'
 import { formatNio } from '../lib/money'
 import {
-  autoReturnLineId, buildExchangeRequest, buildProductExchangeRequest, choiceError, emptyProductDraft, exchangeOptions, normalizeReceiptNumber,
-  exchangeActionLabel, optionLabel, productExchangeState, windowText, type ExchangeChoices, type ProductExchangeDraft,
+  autoReturnLineId, buildExchangeRequest, buildProductExchangeRequest, changeLabel, emptyProductDraft, exchangeActionLabel, normalizeReceiptNumber,
+  productExchangeState, sizeExchangeActionLabel, sizeExchangeBlocker, sizeExchangePairs, windowText, type ExchangeChoices, type ProductExchangeDraft,
 } from './exchange'
 import { AuthorizationFields } from './Authorization'
 import { approverReady, emptyApprover, type Approver } from './approver'
@@ -12,6 +12,7 @@ import { Modal } from './Modal'
 import { errorMessage, posRequest } from './net'
 import { newClientSaleId } from './sale'
 import { ProductExchangePanel } from './ProductExchangePanel'
+import { SizeExchangePanel } from './SizeExchangePanel'
 
 type Props = {
   session: CashSession
@@ -45,6 +46,9 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
   const [productDraft, setProductDraft] = useState<ProductExchangeDraft>(() => emptyProductDraft())
   // Con la subventana de productos abierta, Esc y el fondo cierran solo esa y no esta ventana.
   const [picking, setPicking] = useState(false)
+  // El buscador del recibo se pliega en una barra cuando ya hay uno cargado.
+  const [changingReceipt, setChangingReceipt] = useState(false)
+  const [noteOpen, setNoteOpen] = useState(false)
   // Un mismo identificador mientras no cambie lo elegido: si la red falla y se reintenta, el servidor no lo duplica.
   const clientId = useRef(newClientSaleId())
 
@@ -64,7 +68,10 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
     try {
       const result = await posRequest<ExchangeLookup>(`/api/v1/exchanges/lookup?number=${encodeURIComponent(digits)}`)
       setLookup(result)
-      setChoices({})
+      setChangingReceipt(false)
+      // Si el recibo tiene una sola prenda cambiable, ya viene marcada.
+      const only = autoReturnLineId(result)
+      setChoices(only ? { [only]: { quantity: 1, newVariantId: null } } : {})
       // Si el recibo tiene una sola prenda cambiable, se elige sola.
       setProductDraft(emptyProductDraft(autoReturnLineId(result)))
       setErrors({})
@@ -169,7 +176,21 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
   const productBlocker = !online
     ? 'Sin conexión: el cambio necesita conexión con el servidor.'
     : productState?.blocker ?? (needsApproval && !approverReady(approver) ? 'Falta la autorización del administrador.' : null)
-  const selectedCount = lookup ? lookup.lines.filter((line) => (choices[line.saleLineId]?.quantity ?? 0) > 0).length : 0
+  const sizePairs = lookup ? sizeExchangePairs(lookup, choices) : []
+  // Lo que falta elegir (o la conexión) reemplaza al resumen; la autorización se avisa aparte para no esconderlo.
+  const sizeSelectionBlocker = !online
+    ? 'Sin conexión: el cambio necesita conexión con el servidor.'
+    : (lookup ? sizeExchangeBlocker(lookup, choices) : null)
+  const sizeApprovalMissing = needsApproval && !approverReady(approver)
+  const sizeSummary = sizePairs.length === 1 && sizePairs[0].option ? changeLabel(sizePairs[0].line, sizePairs[0].option) : null
+  const showSearch = !lookup || changingReceipt
+
+  function otherProduct(saleLineId: string) {
+    setMode('product')
+    setProductDraft(emptyProductDraft(saleLineId))
+    setErrors({})
+    clientId.current = newClientSaleId()
+  }
 
   return (
     <Modal
@@ -190,97 +211,67 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
             </>
           )}
           {lookup?.canExchange && mode === 'variant' && (
-            <button type="button" className="pv-btn pv-btn-primary" onClick={() => { void confirm() }} disabled={busy || !online || selectedCount === 0 || (needsApproval && !approverReady(approver))}>
-              <Repeat size={18} strokeWidth={1.75} aria-hidden="true" />{busy ? 'Registrando…' : 'Registrar cambio de talla'}
-            </button>
+            <>
+              <span className="pv-confirm-text pv-xp-why" role="status">
+                {sizeSelectionBlocker ?? (
+                  sizePairs.length === 1 && sizeSummary
+                    ? <><b>{sizePairs[0].line.productName}</b>: {sizeSummary.fromFull} → {sizeSummary.toFull} · <span className="pv-sx-ok">No se mueve dinero</span></>
+                    : <><b>{sizePairs.length} prendas</b> · <span className="pv-sx-ok">No se mueve dinero</span> (se mantiene lo pagado)</>
+                )}
+                {!sizeSelectionBlocker && sizeApprovalMissing && <small className="pv-sx-need">Falta la autorización del administrador.</small>}
+              </span>
+              <button type="button" className="pv-btn pv-btn-primary" onClick={() => { void confirm() }} disabled={busy || sizeSelectionBlocker !== null || sizeApprovalMissing}>
+                <Repeat size={18} strokeWidth={1.75} aria-hidden="true" />{busy ? 'Registrando…' : sizeExchangeActionLabel(sizePairs)}
+              </button>
+            </>
           )}
         </>
       )}
     >
       {!online && <p className="pv-banner pv-banner-warn"><CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" /><span>Sin conexión: los cambios necesitan conexión con el servidor para revisar el recibo y la existencia.</span></p>}
 
-      <form className="pv-xch-search" onSubmit={(event) => { void search(event) }}>
-        <label className="pv-field">
-          <span>Número del recibo</span>
-          <input
-            data-autofocus inputMode="text" autoComplete="off" placeholder="V-000123" value={number}
-            onChange={(event) => setNumber(event.target.value)} disabled={busy || !online}
-          />
-        </label>
-        <button type="submit" className="pv-btn pv-btn-secondary" disabled={busy || !online}><Search size={18} strokeWidth={1.75} aria-hidden="true" />Buscar</button>
-      </form>
+      {showSearch && (
+        <form className="pv-xch-search" onSubmit={(event) => { void search(event) }}>
+          <label className="pv-field">
+            <span>Número del recibo</span>
+            <input
+              data-autofocus inputMode="text" autoComplete="off" placeholder="V-000123" value={number}
+              onChange={(event) => setNumber(event.target.value)} disabled={busy || !online}
+            />
+          </label>
+          <button type="submit" className="pv-btn pv-btn-secondary" disabled={busy || !online}><Search size={18} strokeWidth={1.75} aria-hidden="true" />Buscar</button>
+          {lookup && <button type="button" className="pv-xp-link" onClick={() => setChangingReceipt(false)}>Volver a {lookup.saleNumber}</button>}
+        </form>
+      )}
 
       {error && <p className="pv-error" role="alert">{error}</p>}
 
       {lookup && (
         <div className="pv-xch">
-          <div className="pv-xch-head">
-            <div>
-              <strong>{lookup.saleNumber}</strong> · {formatNio(lookup.totalNio)}
-              <div className="pv-hint">{windowText(lookup)}</div>
+          {!showSearch && (
+            <div className="pv-xch-head pv-sx-receipt">
+              <div>
+                <strong>{lookup.saleNumber}</strong> · {formatNio(lookup.totalNio)}
+                <div className="pv-hint">{windowText(lookup)}</div>
+              </div>
+              {lookup.exchanges.length > 0 && <span className="pv-pill pv-pill-review">{lookup.exchanges.length} {lookup.exchanges.length === 1 ? 'cambio previo' : 'cambios previos'}</span>}
+              <button type="button" className="pv-xp-link" disabled={busy} onClick={() => setChangingReceipt(true)}>Cambiar recibo</button>
             </div>
-            {lookup.exchanges.length > 0 && <span className="pv-pill pv-pill-review">{lookup.exchanges.length} {lookup.exchanges.length === 1 ? 'cambio previo' : 'cambios previos'}</span>}
-          </div>
+          )}
 
           {lookup.blockedReason && <p className={lookup.canExchange ? 'pv-note' : 'pv-error'} role={lookup.canExchange ? undefined : 'alert'}>{lookup.blockedReason}</p>}
 
           {lookup.canExchange && (
             <>
               <div className="pv-seg pv-xch-mode" role="tablist" aria-label="Tipo de cambio">
-                <button type="button" role="tab" aria-selected={mode === 'variant'} className={mode === 'variant' ? 'is-active' : undefined} onClick={() => { setMode('variant'); setErrors({}); clientId.current = newClientSaleId() }}>Misma prenda: talla o color</button>
+                <button type="button" role="tab" aria-selected={mode === 'variant'} className={mode === 'variant' ? 'is-active' : undefined} onClick={() => { setMode('variant'); setErrors({}); clientId.current = newClientSaleId() }}>Talla o color</button>
                 <button type="button" role="tab" aria-selected={mode === 'product'} className={mode === 'product' ? 'is-active' : undefined} onClick={() => { setMode('product'); setErrors({}); clientId.current = newClientSaleId() }}>Otro producto</button>
               </div>
               {mode === 'variant' ? (
-                <>
-                  <p className="pv-note">Marcá cuántas unidades regresan y qué talla o color se lleva. Se mantiene el precio pagado: no se cobra ni se devuelve dinero.</p>
-                  <ul className="pv-xch-lines">
-                {lookup.lines.map((line) => {
-                  const choice = choices[line.saleLineId]
-                  const options = exchangeOptions(line)
-                  const quantity = choice?.quantity ?? 0
-                  const lineError = errors[line.saleLineId] ?? (quantity > 0 ? choiceError(line, choice) : null)
-                  const disabled = line.available === 0 || busy
-                  return (
-                    <li key={line.saleLineId} className={`pv-xch-line${quantity > 0 ? ' is-selected' : ''}`}>
-                      <div className="pv-xch-info">
-                        <b>{line.productName}</b>
-                        <span>Talla {line.sizeName} · {line.colorName} · {formatNio(line.unitPrice)}</span>
-                        <small>
-                          Vendidas {line.quantity}
-                          {line.alreadyExchanged > 0 ? ` · ya cambiadas ${line.alreadyExchanged}` : ''}
-                          {' · '}disponibles para cambio {line.available}
-                        </small>
-                      </div>
-                      <label className="pv-xch-qty">
-                        <span>Regresan</span>
-                        <select
-                          value={quantity} disabled={disabled}
-                          onChange={(event) => choose(line.saleLineId, { quantity: Number(event.target.value) })}
-                        >
-                          {Array.from({ length: line.available + 1 }, (_, value) => <option key={value} value={value}>{value}</option>)}
-                        </select>
-                      </label>
-                      <label className="pv-xch-new">
-                        <span>Se lleva</span>
-                        <select
-                          value={choice?.newVariantId ?? ''} disabled={disabled || quantity === 0}
-                          onChange={(event) => choose(line.saleLineId, { newVariantId: event.target.value || null })}
-                        >
-                          <option value="">{options.length === 0 ? 'Sin otras tallas' : 'Elegir talla o color…'}</option>
-                          {options.map((option) => (
-                            <option key={option.variantId} value={option.variantId} disabled={option.stock < Math.max(quantity, 1)}>
-                              {optionLabel(option)} — {option.stock > 0 ? `${option.stock} en existencia` : 'agotada'}
-                              {option.price !== line.unitPrice ? ` (precio actual ${formatNio(option.price)})` : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {lineError && <p className="pv-hint pv-warn pv-xch-err">{lineError}</p>}
-                    </li>
-                  )
-                })}
-                  </ul>
-                </>
+                <SizeExchangePanel
+                  lookup={lookup} variants={variants} choices={choices} errors={errors} busy={busy}
+                  onChoose={choose} onOtherProduct={otherProduct}
+                />
               ) : (
                 <ProductExchangePanel
                   lookup={lookup} variants={variants} banks={banks} value={productDraft} busy={busy}
@@ -291,11 +282,15 @@ export function ExchangeModal({ session, online, needsApproval, onPrint, onDone,
               )}
               {mode === 'variant' && (
                 <>
-                  <label className="pv-field">
-                    <span>Nota (opcional)</span>
-                    <input value={note} maxLength={500} placeholder="Ej.: le quedó pequeña" onChange={(event) => setNote(event.target.value)} disabled={busy} />
-                  </label>
-                  {needsApproval && <AuthorizationFields value={approver} onChange={setApprover} action="este cambio de talla" disabled={busy} />}
+                  {noteOpen || note ? (
+                    <label className="pv-field">
+                      <span>Nota (opcional)</span>
+                      <input value={note} maxLength={500} placeholder="Ej.: le quedó pequeña" onChange={(event) => setNote(event.target.value)} disabled={busy} />
+                    </label>
+                  ) : (
+                    <button type="button" className="pv-xp-link pv-xp-notebtn" onClick={() => setNoteOpen(true)}>+ Agregar nota (opcional)</button>
+                  )}
+                  {needsApproval && sizePairs.length > 0 && <AuthorizationFields value={approver} onChange={setApprover} action="este cambio de talla o color" disabled={busy} />}
                 </>
               )}
               {errors.form && <p className="pv-error" role="alert">{errors.form}</p>}
